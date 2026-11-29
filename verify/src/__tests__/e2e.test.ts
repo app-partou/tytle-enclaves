@@ -253,8 +253,8 @@ describe('what a pass vouches for (E2b F-8)', () => {
   });
 });
 
-// Enclave review 2026-10-09, E2b F-9: the main repo's verifier refuses a signed time more than 5 minutes ahead or more
-// than a year old (packages/attestation-core nsmVerification.ts); the CLI had no bound, and it reported a skipped
+// Enclave review 2026-10-09, E2b F-9: the server-side verifier refuses a signed time more than 5 minutes ahead or more
+// than a year old; the CLI had no bound, and it reported a skipped
 // rebuild as PASS, so a --skip-build run ended "ALL CHECKS PASSED".
 describe('freshness and the skipped rebuild (E2b F-9)', () => {
   it('a document signed more than a year ago fails only freshness (red)', async () => {
@@ -623,8 +623,13 @@ describe('reading the attestation file', () => {
     }
   });
 
-  it('a nonceVersion other than 1 or 2 is refused (red)', async () => {
-    await refused({ ...buildDoc().document, nonceVersion: 3 }, 'nonceVersion must be 1 or 2');
+  it('a nonceVersion other than 1, 2 or 3 is refused (red)', async () => {
+    await refused({ ...buildDoc().document, nonceVersion: 4 }, 'nonceVersion must be 1, 2 or 3');
+    await refused({ ...buildDoc().document, nonceVersion: '2' }, 'nonceVersion must be 1, 2 or 3');
+  });
+
+  it('a version 1 or 2 document that says it is version 3 is read as one, and refused: it names no provider (red)', async () => {
+    await refused({ ...buildDoc().document, nonceVersion: 3 }, 'providerId must name an enclave provider');
   });
 
   it("a challenge that is not 64 lowercase hex is refused, the route's null too (red)", async () => {

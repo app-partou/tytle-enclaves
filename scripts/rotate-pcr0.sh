@@ -6,8 +6,8 @@
 # nitro-cli helper built from verify/Dockerfile.nitro-cli (the helper the verify CLI measures with), and prints its
 # PCR0, whether it is the committed build (scripts/expected-digests.json), and the PCR0 that SSM publishes.
 #
-# It writes nothing. The main repository's enclave reload (infra/scripts/enclave-reload.sh) publishes each pin once its
-# enclave runs, with the record checked and the pin it replaces kept as the previous one. The --apply this script had
+# It writes nothing. The host's enclave reload publishes each pin, with the record checked and the pin it replaces kept
+# as the previous one. The --apply this script had
 # wrote any PCR0 it measured: the record unchecked, the commit and the previous pin not kept (enclave review
 # 2026-10-09, E2b F-5).
 #
@@ -106,7 +106,7 @@ rotate_one() {
   if [ "$published" = "$built" ]; then
     echo "SSM has this build."
   else
-    echo "SSM has another PCR0. The enclave reload of the main repository publishes this build's once its enclave runs."
+    echo "SSM has another PCR0. The host's enclave reload publishes this build's."
   fi
   echo ""
   return "$status"
@@ -122,8 +122,8 @@ enclave="${1:-}"
 case "${2:-}" in
   '') ;;
   --apply)
-    echo "rotate-pcr0.sh writes no pin. The main repository's enclave reload publishes each pin once its enclave runs," \
-      "with the record checked and the pin it replaces kept as the previous one: infra/scripts/enclave-reload.sh." >&2
+    echo "rotate-pcr0.sh writes no pin. The host's enclave reload publishes each pin," \
+      "with the record checked and the pin it replaces kept as the previous one." >&2
     exit 2 ;;
   *) usage; exit 2 ;;
 esac

@@ -6,7 +6,7 @@
  *   four CAs in AWS's order, regional, zonal and instance CAs long expired, a 3-hour leaf. Their nonce and user_data
  *   follow that project's rules, so the two Tytle bindings fail on them by construction.
  * - fixtures/real-<service>-attestation.json: Tytle's own documents, captured at gate G3, the same row files as the
- *   main repository's verifier tests. Each suite is skipped until its file exists.
+ *   server-side verifier's tests. Each suite is skipped until its file exists.
  *
  * Until 2026-10 the CLI walked the cabundle backwards and judged it at "now": every one of these failed.
  *
@@ -156,7 +156,7 @@ describe('real AWS documents published by another project', () => {
 });
 
 // Tytle's own documents (gate G3): the enclave_attestations rows, served to the CLI as the public route serves them
-// (ai-agent-server attestationController.ts toAttestationDocument, the full document).
+// (the operator's public verify route, the full document).
 interface AttestationRow {
   attestation_id: string;
   response_hash: string;

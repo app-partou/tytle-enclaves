@@ -4,7 +4,7 @@
  * Decrypt with a Recipient: 200 with CiphertextForRecipient - the secret sealed (CMS EnvelopedData, cmsWriter.ts) to
  * the RSA public key of the attestation document the request carried - and no Plaintext. Real KMS also verifies the
  * document's signature chain and the key policy's conditions; the fake NSM's documents are unsigned, so this does
- * neither (the main repo's KMS key policy test owns the conditions). Every request is kept, parsed.
+ * neither (the operator's KMS key policy tests own the conditions). Every request is kept, parsed.
  */
 import crypto from 'node:crypto';
 import cbor from 'cbor';

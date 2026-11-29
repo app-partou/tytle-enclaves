@@ -23,7 +23,9 @@ The manifest hash appears in:
 - **Response headers**: `x-{service}-manifest-hash`
 - **The request headers the enclave hashes into `requestHash`**: `x-manifest-hash`
 
-Neither is signed: `requestHash` is outside the nonce and `user_data` (VERIFICATION.md, What Is Signed). The hash names the manifest; the commit whose rebuild gives the document's PCR0 is what proves it ran (VERIFICATION.md, Step 8).
+Neither is signed in a nonce version 1 or 2 document: `requestHash` is outside the nonce and `user_data` (VERIFICATION.md, What Is Signed). The hash names the manifest; the commit whose rebuild gives the document's PCR0 is what proves it ran (VERIFICATION.md, Step 8).
+
+In a nonce version 3 document (VERIFICATION.md, Nonce Version 3) the request is committed: `requestCommitment` = SHA-256(salt || requestHash) is in the signed nonce, so the holder of the opening (the salt and the request) can show which request - and which `x-manifest-hash` - the enclave sent. The manifest hash is still a pointer: PCR0 is what proves the manifest ran. The manifest itself does not change with the nonce version: a handler's queries, fields and policies are the same in all three.
 
 ## Manifest Structure
 

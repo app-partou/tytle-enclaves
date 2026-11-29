@@ -400,17 +400,18 @@ async function expectRefused(body: unknown, error: RegExp): Promise<void> {
 describe("VIES's own echo of the number it checked must be the number asked (red before part 9)", () => {
   it('an answer for another number is an error, never signed', async () => {
     fakeIo.reply(VIES_PORT, xml(VIES_VALID));                // VIES checked PT503504564
-    await expectRefused({ countryCode: 'PT', vatNumber: '503504565' }, /^VIES answered for PT503504564, not for PT503504565$/);
+    // The message reaches the logs and the answer: it names neither number (security review E4)
+    await expectRefused({ countryCode: 'PT', vatNumber: '503504565' }, /^VIES answered for another number than the one asked$/);
   });
 
   it('an answer for another country is an error', async () => {
     fakeIo.reply(VIES_PORT, xml(VIES_VALID));
-    await expectRefused({ countryCode: 'ES', vatNumber: '503504564' }, /^VIES answered for PT503504564, not for ES503504564$/);
+    await expectRefused({ countryCode: 'ES', vatNumber: '503504564' }, /^VIES answered for another country than the one asked$/);
   });
 
   it('a spelling VIES rewrites is an error: only the number VIES confirmed is ever signed', async () => {
     fakeIo.reply(VIES_PORT, xml(VIES_VALID));
-    await expectRefused({ countryCode: 'PT', vatNumber: '503.504.564' }, /^VIES answered for PT503504564, not for PT503\.504\.564$/);
+    await expectRefused({ countryCode: 'PT', vatNumber: '503.504.564' }, /^VIES answered for another number than the one asked$/);
   });
 
   it.each([
@@ -459,7 +460,7 @@ describe('an HMRC 200 is signed valid only for a target that names the VRN asked
     ['a VRN that is not text', target({ name: 'EXAMPLE TRADING LTD', vatNumber: 123456789 })],
   ])('a target for %s is an error', async (_label, body) => {
     fakeIo.reply(HMRC_PORT, json(200, body));
-    await expectRefused(gb('123456789'), /^HMRC answered for another VRN than 123456789$/);
+    await expectRefused(gb('123456789'), /^HMRC answered for another VRN than the one asked$/);
   });
 
   it.each([

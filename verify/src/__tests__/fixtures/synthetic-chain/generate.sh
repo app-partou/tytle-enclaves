@@ -8,7 +8,7 @@
 # verify only under the anchor a test injects. The CA private keys are deleted after signing; only
 # the leaf keys are kept (a test signs its documents with them).
 #
-# Shape (docs/ENCLAVE_ATTESTATION_AUDIT_2026_10.md §2, AWS "Verifying the root of trust"):
+# Shape (enclave audit 2026-10, AWS "Verifying the root of trust"):
 #   P-384 everywhere, ECDSA-SHA384 signatures; cabundle = [ROOT, INTERMEDIATE] (root first);
 #   the leaf lives 3 hours, like the AWS leaf. All chains are pinned to ONE instant so a test can
 #   freeze the clock around it: the documents are "signed" at 2026-10-05T12:00:00Z, the leaf is

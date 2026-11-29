@@ -8,7 +8,8 @@
  */
 
 import { proxyFetch, proxyFetchPlain } from './httpProxy.js';
-import { assertChallenge, attest } from './attestor.js';
+import { assertChallenge, assertNonceVersion, attest, InvalidNonceVersionError } from './attestor.js';
+import { ANSWER_NONCE_VERSION } from './answerFormat.js';
 import { DEFAULT_FETCH_TIMEOUT_MS, RequestDeadlineError, requestBudget, timeFor, type RequestBudget } from './requestBudget.js';
 import type { EnclaveConfig, EnclaveRequest, EnclaveResponse } from './types.js';
 
@@ -24,6 +25,11 @@ export function createRequestHandler(
   return async (request: EnclaveRequest, budget: RequestBudget = requestBudget(Date.now())): Promise<EnclaveResponse> => {
     try {
       assertChallenge(request.challenge);
+      assertNonceVersion(request.nonceVersion, request.challenge);
+      // A nonce-3 answer commits to a provider's vector; this handler passes a body on and has none
+      if (request.nonceVersion !== undefined) {
+        throw new InvalidNonceVersionError(`this enclave does not sign nonce version ${ANSWER_NONCE_VERSION}`);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       return { success: false, status: 400, headers: {}, rawBody: '', error: `Invalid request: ${msg}` };

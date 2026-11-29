@@ -8,7 +8,7 @@ Each service directory contains a thin config that defines which API hosts the e
 
 ```
 Fargate (data-bridge)
-    |  POST /attest/fetch {id, url, method, headers, body, challenge}   (JSON, at most 64 KB)
+    |  POST /attest/fetch {id, url, method, headers, body, challenge, nonceVersion}   (JSON, at most 64 KB)
     |  GET /health -> {healthy, enclaves, proxies}                     (503 when an enclave does not answer)
     |  Authorization: Bearer <ENCLAVE_PARENT_AUTH_TOKEN>                (when the parent has one; not on /health)
     v
@@ -27,6 +27,8 @@ Nitro Enclave                            <- this repo
     v
 Response + {nsmDocument, pcrs, nonce, ...}
 ```
+
+A request that names no `nonceVersion` is answered as every release has answered it (nonce version 1, or 2 with a challenge). One that names `nonceVersion: 3` (with a challenge) gets an answer whose nonce signs only the outcome in the clear and two salted commitments, with the salt drawn from the NSM: no endpoint and no plain hash of anything that names the number looked up (VERIFICATION.md, Nonce Version 3). Its opening (the salt and the request it hashed) travels in the answer's own field `opening`, beside the attestation and never inside it, so the attestation can be shown or forwarded as it is. The parent passes the field through untouched, and the answer back the same way; the enclave refuses any other value. At start the enclave checks its NSM's random number generator (two draws: neither short, all zero, nor equal), three tries a second apart; while that check fails it refuses a nonce-3 request with a 503 whose `code` is `NONCE3_UNAVAILABLE`, serves nonce 1 and 2 exactly as before, and checks again at most every 15 s. A ping's reply is unchanged; a ping that asks (`nonce3Readiness: true`) also gets `nonce3` (`ready` or `unavailable`, with `nonce3Reason`), which the parent's `/health` reports per enclave. While the check fails, asking may run the re-check first, so a slow NSM can delay that pong, as it delays any attestation.
 
 ## Directory Structure
 
@@ -100,7 +102,7 @@ See [MANIFESTS.md](MANIFESTS.md) for the manifest framework — canonical query 
 
 ## Verification
 
-See [VERIFICATION.md](VERIFICATION.md) for how to reproduce PCR0 and verify attestations: who gets which attestation document, which checks each allows, and which fields are signed (`attestationId`, `requestHash` and `apiMethod` are not). The `verify/` CLI runs every check end to end and prints the signed values a pass vouches for; it is not on npm yet, so build it from `verify/` (`npm ci && npm run build`, then `node dist/cli.js`).
+See [VERIFICATION.md](VERIFICATION.md) for how to reproduce PCR0 and verify attestations: who gets which attestation document, which checks each allows, and which fields are signed (`attestationId`, `requestHash` and `apiMethod` are not). The `verify/` CLI runs every check end to end and prints the signed values a pass vouches for, for every nonce version (for version 3, `--opening` recomputes both commitments from the opening you hold); it is not on npm yet, so build it from `verify/` (`npm ci && npm run build`, then `node dist/cli.js`).
 
 ## Security
 

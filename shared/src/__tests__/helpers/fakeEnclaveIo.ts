@@ -152,6 +152,14 @@ export const fakeIo = {
   get nsmAsks() {
     return nsm.asks;
   },
+  /** How many GetRandom requests the NSM answered (a nonce-3 answer draws its salt so). */
+  get nsmRandomAsks(): number {
+    return nsm.randomAsks;
+  },
+  /** The bytes the NSM's next GetRandom answers with, once. */
+  nsmRandomNext(bytes: Buffer): void {
+    nsm.randomNext(bytes);
+  },
   /** The NSM's next answer, once: raw CBOR (e.g. `{Error: 'InvalidArgument'}`), recorded as no ask. */
   nsmAnswersNext(raw: Buffer): void {
     nsmNext = raw;

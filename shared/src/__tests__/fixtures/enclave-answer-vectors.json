@@ -1,0 +1,216 @@
+{
+  "$comment": "Generated - do not edit. Golden vectors of the enclave nonce (versions 1 to 3) and the answer commitment (format.enclave-answer MAJOR 1), computed once from the published formula alone, never through the code they test, and locked there: a vector never changes, a new one is added. Hex is lower case; vectorHex is the vector (N x 32 bytes, big-endian); every value is a test-only fixture.",
+  "vectors": {
+    "nonce@3+answer@1/vies-2-valid": {
+      "inputs": {
+        "providerId": "vies",
+        "vectorVersion": 2,
+        "values": {
+          "countryCode": "DE",
+          "vatNumber": "123123123",
+          "valid": 1,
+          "name": "TESTONLY GMBH",
+          "address": "TESTSTRASSE 1, 10115 BERLIN",
+          "dataHash": "abababababababababababababababababababababababababababababababab"
+        },
+        "vectorHex": "00000000000000000000000000000000000000000000000000000000000044450000000000000000000000000000000000000000000000313233313233313233000000000000000000000000000000000000000000000000000000000000000101241bd92767216fc51ae4d51f87ed8dc75f97acc0f4bfd356f1c00ed5cfecd11e56eadf69a8f6760d9c9dd8e081e39578ebc3f986262d159222f3a1bdbfa72c271a413bd339c5709fdceaec41f14f11e9fbfb5042d72d331c65f32b284cd09a",
+        "salt": "5e41256e8021181fbb37c06dc5295374ccba618822acc9b497a0cc2b46ef79",
+        "request": {
+          "url": "https://ec.europa.eu/taxation_customs/vies/services/checkVatService",
+          "method": "POST",
+          "headers": {
+            "countryCode": "DE",
+            "vatNumber": "123123123",
+            "x-manifest-hash": "d3f650b96614c2ef2877606d1cdc22f42fd5c784e8fd7f3d9df058e900dc1dfb"
+          }
+        },
+        "requestHash": "0c359d9dc5e78d02476adf3c423342f527a13ac0efb74f50f99aecc6abb95da9",
+        "apiEndpoint": "ec.europa.eu/taxation_customs/vies/services/checkVatService",
+        "timestamp": 1791201600,
+        "challenge": "b7599dc6fb565c45edbb6f058d7b7ad5d59a1b1ec48ca4f9ed937582869ee2f4"
+      },
+      "outputs": {
+        "domAnswer": "0x24a6b0a9ed8a4425246794513dd364ab0cd7761859b7d55b90da4fde8c4e5de1",
+        "providerField": "0x0000000000000000000000000000000000000000000000000000000076696573",
+        "answerCommitment": "06d74817b5d6b613e4ad96dd2b39a3b7646738dd558c94e14c3bcf9606ee5a30",
+        "requestCommitment": "676dad1aa9afc3e4f94df9176fe0088fa5a90a049e0ed444b5a4b0330bbe1bdb",
+        "disclosed": "0000000000000000000000000000000000000000000000000000000000004445,0000000000000000000000000000000000000000000000000000000000000001",
+        "noncePreimage": "tytle/format.enclave-nonce/3|vies|2|0000000000000000000000000000000000000000000000000000000000004445,0000000000000000000000000000000000000000000000000000000000000001|06d74817b5d6b613e4ad96dd2b39a3b7646738dd558c94e14c3bcf9606ee5a30|676dad1aa9afc3e4f94df9176fe0088fa5a90a049e0ed444b5a4b0330bbe1bdb|1791201600|b7599dc6fb565c45edbb6f058d7b7ad5d59a1b1ec48ca4f9ed937582869ee2f4",
+        "nonce": "cd398b78ce1276b94270adf2d6b97671c40f807a54960d336a698bb201c1822e"
+      }
+    },
+    "nonce@3+answer@1/vies-2-invalid": {
+      "inputs": {
+        "providerId": "vies",
+        "vectorVersion": 2,
+        "values": {
+          "countryCode": "PT",
+          "vatNumber": "999999990",
+          "valid": 0,
+          "name": "",
+          "address": "",
+          "dataHash": "acacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac"
+        },
+        "vectorHex": "000000000000000000000000000000000000000000000000000000000000505400000000000000000000000000000000000000000000003939393939393939300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000719bff7fb09ecdc089c0e64fe3a63ca2a26dcf02074836505aac5b7147a9acb",
+        "salt": "0ab0ac45ff5cc82702436afb1fee706f5eb2e52e219ca47306b14232f264b4",
+        "request": {
+          "url": "https://ec.europa.eu/taxation_customs/vies/services/checkVatService",
+          "method": "POST",
+          "headers": {
+            "countryCode": "PT",
+            "vatNumber": "999999990",
+            "x-manifest-hash": "d3f650b96614c2ef2877606d1cdc22f42fd5c784e8fd7f3d9df058e900dc1dfb"
+          }
+        },
+        "requestHash": "ee8a632b1ccc418ec434d2ecd2a87be4a2f1e38ba9a779f3f941eba2bedb927d",
+        "apiEndpoint": "ec.europa.eu/taxation_customs/vies/services/checkVatService",
+        "timestamp": 1791201600,
+        "challenge": "caa69bca402a2d0c4d130477806d8a70a6cf3d1df07eecabf3e5aa0648fde7ff"
+      },
+      "outputs": {
+        "domAnswer": "0x24a6b0a9ed8a4425246794513dd364ab0cd7761859b7d55b90da4fde8c4e5de1",
+        "providerField": "0x0000000000000000000000000000000000000000000000000000000076696573",
+        "answerCommitment": "03cc9b1707d62591fa3085c9fe6318f2b38c301e9e5b9d8d07fb91b5121b1f95",
+        "requestCommitment": "bce782e37e2f1601b7ade7c1d1c5fb41798f59e7880f076d0a123869c2571f9d",
+        "disclosed": "0000000000000000000000000000000000000000000000000000000000005054,0000000000000000000000000000000000000000000000000000000000000000",
+        "noncePreimage": "tytle/format.enclave-nonce/3|vies|2|0000000000000000000000000000000000000000000000000000000000005054,0000000000000000000000000000000000000000000000000000000000000000|03cc9b1707d62591fa3085c9fe6318f2b38c301e9e5b9d8d07fb91b5121b1f95|bce782e37e2f1601b7ade7c1d1c5fb41798f59e7880f076d0a123869c2571f9d|1791201600|caa69bca402a2d0c4d130477806d8a70a6cf3d1df07eecabf3e5aa0648fde7ff",
+        "nonce": "0ea5745e5dcbc9a97c1d2fa2e5d29622207bdfd78cbe775e0720e49e4e2aa09d"
+      }
+    },
+    "nonce@3+answer@1/sicae-2": {
+      "inputs": {
+        "providerId": "sicae",
+        "vectorVersion": 2,
+        "values": {
+          "nif": "503504564",
+          "name": "TESTONLY SA",
+          "cae1Code": "35151",
+          "cae1Desc": "Comércio de eletricidade",
+          "cae2Code": null,
+          "cae2Desc": null,
+          "dataHash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "transport": "http"
+        },
+        "vectorHex": "000000000000000000000000000000000000000000000035303335303435363428ded679114265b20ac086c206e8b1600466ea6e5a7cee3b9e28a2b122589fe8000000000000000000000000000000000000000000000000000000333531353127072bf7dfafdeac590bec32e6b28a06c35cee18b62e5d90a020e47bed962e400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009218c56320de11af5ca6a4b5b88d182d5a9c9769aec88c95e6a99593e5bde2b0000000000000000000000000000000000000000000000000000000068747470",
+        "salt": "152a58036818bff92f73cb8680edf05197af81de17e6d34e81ad59b3f59dad",
+        "request": {
+          "url": "http://www.sicae.pt/Consulta.aspx",
+          "method": "POST",
+          "headers": {
+            "nif": "503504564",
+            "x-manifest-hash": "7183b57cc33b2706d61c52c7276948213f8a1cb23f11ed87d4bd3df17b5da174"
+          }
+        },
+        "requestHash": "045df18b3ada8247edb222dc4d31c11792ce97c25c1dfb2e129dc6b0998cae07",
+        "apiEndpoint": "www.sicae.pt/Consulta.aspx",
+        "timestamp": 1791201600,
+        "challenge": "df6845ae0650c7d690c93f2424da8d37e2d5cf1dc40c00f174671f92bb5408a9"
+      },
+      "outputs": {
+        "domAnswer": "0x24a6b0a9ed8a4425246794513dd364ab0cd7761859b7d55b90da4fde8c4e5de1",
+        "providerField": "0x0000000000000000000000000000000000000000000000000000007369636165",
+        "answerCommitment": "042f2b69f2fa0208a96654eb21fc8ce5a8df2c52ff41bcc769afc1d896cbdc81",
+        "requestCommitment": "79588554b134ae3c90e7a4de7fc29cf3e6e1f90131299eed533094a8ebe5e108",
+        "disclosed": "0000000000000000000000000000000000000000000000000000003335313531,0000000000000000000000000000000000000000000000000000000000000000,0000000000000000000000000000000000000000000000000000000068747470",
+        "noncePreimage": "tytle/format.enclave-nonce/3|sicae|2|0000000000000000000000000000000000000000000000000000003335313531,0000000000000000000000000000000000000000000000000000000000000000,0000000000000000000000000000000000000000000000000000000068747470|042f2b69f2fa0208a96654eb21fc8ce5a8df2c52ff41bcc769afc1d896cbdc81|79588554b134ae3c90e7a4de7fc29cf3e6e1f90131299eed533094a8ebe5e108|1791201600|df6845ae0650c7d690c93f2424da8d37e2d5cf1dc40c00f174671f92bb5408a9",
+        "nonce": "dd6618a5824d8c584c8edd22dfe7bdf79c5a0ea1de75528d057f86098197d74d"
+      }
+    },
+    "nonce@3+answer@1/stripe_payment-2": {
+      "inputs": {
+        "providerId": "stripe_payment",
+        "vectorVersion": 2,
+        "values": {
+          "operation": "get_charge",
+          "accountId": "acct_TESTONLY000001",
+          "objectType": "charge",
+          "dataHash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+          "totalCount": 1,
+          "hasMore": 0,
+          "livemode": 0
+        },
+        "vectorHex": "000000000000000000000000000000000000000000006765745f63686172676500000000000000000000000000616363745f544553544f4e4c593030303030310000000000000000000000000000000000000000000000000000636861726765263702efaf78fd8ad040ec115e23cf9941f4d98d888efe53a02e9433718c9b3b000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "salt": "ab9cc7c1720ff1b6b60adb4fba670079e069688a76165c0b8718762eb92f14",
+        "request": {
+          "url": "https://api.stripe.com/v1/charges/ch_TESTONLY",
+          "method": "GET",
+          "headers": {
+            "x-manifest-hash": "testonly-manifest"
+          }
+        },
+        "requestHash": "f4dbef07698e652c2f2df6fbf25e2619cb64aa557023bf06e3eb69c62d176f83",
+        "apiEndpoint": "api.stripe.com/v1/charges/ch_TESTONLY",
+        "timestamp": 1791201600,
+        "challenge": "828a03cefd3445d247909aec8b1340d49377bd37ecaf9b098e94b88f49b0e2dd"
+      },
+      "outputs": {
+        "domAnswer": "0x24a6b0a9ed8a4425246794513dd364ab0cd7761859b7d55b90da4fde8c4e5de1",
+        "providerField": "0x0000000000000000000000000000000000007374726970655f7061796d656e74",
+        "answerCommitment": "04a1bf2e052b7e2771ce6f588766617a4425dc4628e62d3f4558e86a4db15a70",
+        "requestCommitment": "708dfc16de6f8a2e3853c7b98558ec604a871ae4d72b5a691091ddc60492b863",
+        "disclosed": "000000000000000000000000000000000000000000006765745f636861726765,0000000000000000000000000000000000000000000000000000636861726765,0000000000000000000000000000000000000000000000000000000000000001,0000000000000000000000000000000000000000000000000000000000000000,0000000000000000000000000000000000000000000000000000000000000000",
+        "noncePreimage": "tytle/format.enclave-nonce/3|stripe_payment|2|000000000000000000000000000000000000000000006765745f636861726765,0000000000000000000000000000000000000000000000000000636861726765,0000000000000000000000000000000000000000000000000000000000000001,0000000000000000000000000000000000000000000000000000000000000000,0000000000000000000000000000000000000000000000000000000000000000|04a1bf2e052b7e2771ce6f588766617a4425dc4628e62d3f4558e86a4db15a70|708dfc16de6f8a2e3853c7b98558ec604a871ae4d72b5a691091ddc60492b863|1791201600|828a03cefd3445d247909aec8b1340d49377bd37ecaf9b098e94b88f49b0e2dd",
+        "nonce": "a61c2c5deee00f3963ee81d64ddb74a9052651af48ed460a1faabb811357af88"
+      }
+    },
+    "nonce@3+answer@1/monerium_payment-1": {
+      "inputs": {
+        "providerId": "monerium_payment",
+        "vectorVersion": 1,
+        "values": {
+          "orderId": "TESTONLY-ORDER-1",
+          "state": "processed",
+          "orderAmount": "12.50",
+          "currency": "eur",
+          "balance": "125000000000000000000",
+          "dataHash": "1212121212121212121212121212121212121212121212121212121212121212"
+        },
+        "vectorHex": "2c3d373a41c036b43af8458ab3926046ed165ac169d407ecda15b6aa06deb05a000000000000000000000000000000000000000000000070726f63657373656400000000000000000000000000000000000000000000000000000031322e35300000000000000000000000000000000000000000000000000000000000657572000000000000000000000000000000000000000000000006c6b935b8bbd4000005794fa8e961b0692a309f27fe480645619492b5f6a815afa427f952b98ecf8f",
+        "salt": "eeb6451796a6ec8977d5823ecd130603a15565ec0541fb0272327ec47c2ba2",
+        "request": {
+          "url": "https://api.monerium.app/orders/TESTONLY-ORDER-1",
+          "method": "GET",
+          "headers": {
+            "x-manifest-hash": "testonly-manifest"
+          }
+        },
+        "requestHash": "08a641b5a84518a4496c2e3dfadf489bdf3d74fc971206251d25ae7de24ef9c6",
+        "apiEndpoint": "api.monerium.app/orders/TESTONLY-ORDER-1",
+        "timestamp": 1791201600,
+        "challenge": "063bab2f4f319a69d8a862c292ae02391456b58e411462c08d702c4c39d7ab2e"
+      },
+      "outputs": {
+        "domAnswer": "0x24a6b0a9ed8a4425246794513dd364ab0cd7761859b7d55b90da4fde8c4e5de1",
+        "providerField": "0x000000000000000000000000000000006d6f6e657269756d5f7061796d656e74",
+        "answerCommitment": "03679a79e85c34f5fef8087f9ecc6cd515c497a5aad967e80a7f97b86582cee6",
+        "requestCommitment": "c720ed215a7266892c0946ba19cdfd50e7cc9c49eb3524dafffee5d21c15f53b",
+        "disclosed": "000000000000000000000000000000000000000000000070726f636573736564,0000000000000000000000000000000000000000000000000000000000657572",
+        "noncePreimage": "tytle/format.enclave-nonce/3|monerium_payment|1|000000000000000000000000000000000000000000000070726f636573736564,0000000000000000000000000000000000000000000000000000000000657572|03679a79e85c34f5fef8087f9ecc6cd515c497a5aad967e80a7f97b86582cee6|c720ed215a7266892c0946ba19cdfd50e7cc9c49eb3524dafffee5d21c15f53b|1791201600|063bab2f4f319a69d8a862c292ae02391456b58e411462c08d702c4c39d7ab2e",
+        "nonce": "3f5366a529ed731223560b8e252d41fece49978689f16c7faccf9bb714b7856c"
+      }
+    },
+    "nonce@1/vies-2-valid": {
+      "inputs": {
+        "responseHash": "c3f728ad184bd4e18ae31c3aadc991e0e8c4ae16153ee00a0412440ea6fbdd11",
+        "apiEndpoint": "ec.europa.eu/taxation_customs/vies/services/checkVatService",
+        "timestamp": 1791201600
+      },
+      "outputs": {
+        "noncePreimage": "c3f728ad184bd4e18ae31c3aadc991e0e8c4ae16153ee00a0412440ea6fbdd11|ec.europa.eu/taxation_customs/vies/services/checkVatService|1791201600",
+        "nonce": "e6be1b1947d9318e04751053fe7a91b5eab7b42b532447f931de03bd7e73994c"
+      }
+    },
+    "nonce@2/vies-2-valid": {
+      "inputs": {
+        "responseHash": "c3f728ad184bd4e18ae31c3aadc991e0e8c4ae16153ee00a0412440ea6fbdd11",
+        "apiEndpoint": "ec.europa.eu/taxation_customs/vies/services/checkVatService",
+        "timestamp": 1791201600,
+        "challenge": "2d3b1688c5ce138605eea396abf24ec3ca4053945f1808eda24ba7087ec30411"
+      },
+      "outputs": {
+        "noncePreimage": "c3f728ad184bd4e18ae31c3aadc991e0e8c4ae16153ee00a0412440ea6fbdd11|ec.europa.eu/taxation_customs/vies/services/checkVatService|1791201600|2d3b1688c5ce138605eea396abf24ec3ca4053945f1808eda24ba7087ec30411",
+        "nonce": "dfcfee1f8c76fad4f346257be985a4eb1a4c926a778d60f7836090f34a2d4dec"
+      }
+    }
+  }
+}

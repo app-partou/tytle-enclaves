@@ -66,6 +66,14 @@ export interface PingResult {
    * and drifts (audit §5.1 F1). Diagnostic: the attestation time follows the hypervisor (attestor.ts).
    */
   clockDriftMs: number | null;
+  /**
+   * Whether the enclave can sign nonce version 3, as its pong says when asked (its self-check of the NSM's GetRandom;
+   * shared nonce3Readiness.ts): 'ready', 'unavailable' (it refuses nonce-3 requests, NONCE3_UNAVAILABLE, and serves
+   * nonce 1 and 2), or 'unknown' - no answer, or a pong that names no state (an image from before the check).
+   */
+  nonce3: 'ready' | 'unavailable' | 'unknown';
+  /** Why nonce 3 is unavailable, as the enclave names it (never a byte of the NSM's). */
+  nonce3Reason?: string;
 }
 
 /**
@@ -85,14 +93,21 @@ export async function pingEnclave(
       return await withTimeout(
         async (): Promise<PingResult> => {
           const sentAtMs = Date.now();
-          await writeMessage(conn, { type: 'ping' }, { deadlineMs });
-          const resp = await readMessage<{ type?: unknown; timestamp?: unknown }>(conn, { deadlineMs });
+          // The ping asks for the nonce-3 state: an enclave of an older release reads only `type`, and answers its plain
+          // pong; one of this release answers it in two more fields, and may first run its synchronous re-check (a slow
+          // NSM can delay the pong, as it delays any attestation). The pong never changes for a ping that does not ask
+          // (an older parent's).
+          await writeMessage(conn, { type: 'ping', nonce3Readiness: true }, { deadlineMs });
+          const resp = await readMessage<{ type?: unknown; timestamp?: unknown; nonce3?: unknown; nonce3Reason?: unknown }>(conn, { deadlineMs });
           const receivedAtMs = Date.now();
-          if (resp.type !== 'pong') return { responsive: false, clockDriftMs: null };
+          if (resp.type !== 'pong') return { responsive: false, clockDriftMs: null, nonce3: 'unknown' };
           const clock = resp.timestamp;
+          const nonce3 = resp.nonce3 === 'ready' || resp.nonce3 === 'unavailable' ? resp.nonce3 : 'unknown';
           return {
             responsive: true,
             clockDriftMs: typeof clock === 'number' && Number.isFinite(clock) ? Math.round(clock - (sentAtMs + receivedAtMs) / 2) : null,
+            nonce3,
+            ...(nonce3 === 'unavailable' && typeof resp.nonce3Reason === 'string' ? { nonce3Reason: resp.nonce3Reason } : {}),
           };
         },
         timeoutMs,
@@ -102,7 +117,7 @@ export async function pingEnclave(
       try { conn.close(); } catch { /* ignore */ }
     }
   } catch {
-    return { responsive: false, clockDriftMs: null };
+    return { responsive: false, clockDriftMs: null, nonce3: 'unknown' };
   }
 }
 

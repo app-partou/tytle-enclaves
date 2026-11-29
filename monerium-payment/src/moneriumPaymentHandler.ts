@@ -131,6 +131,8 @@ interface MoneriumPaymentParams {
 
 export const moneriumPaymentHandlerDef: HandlerDef<MoneriumPaymentParams> = {
   name: 'monerium-payment',
+  // Its nonce-3 answers name this provider; the schema's vector version is found when the factory starts
+  providerId: 'monerium_payment',
   schema: MONERIUM_PAYMENT_SCHEMA,
   manifestHash: MANIFEST_HASH,
   policies: HANDLER_MANIFEST.policies,

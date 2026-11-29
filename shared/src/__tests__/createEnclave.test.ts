@@ -1,8 +1,10 @@
 /**
- * The enclave's accept loop (startEnclave) with only the vsock listener replaced: each accepted
- * connection is a scripted stream, the dispatch, the framing and the handler call run for real.
+ * The enclave's accept loop (startEnclave) with only the vsock listener and the NSM replaced: each accepted
+ * connection is a scripted stream, the NSM is the fake device (helpers/fakeNsm.ts: its GetRandom answers random bytes
+ * unless a test queues its own), and the boot self-check, the dispatch, the framing and the handler call run for real.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createFakeNsm } from './helpers/fakeNsm.js';
 import type { EnclaveRequest, EnclaveResponse } from '../types.js';
 
 /** An accepted connection that hands out `bytes` `perRead` at a time; resolves `done` when the enclave closes it. */
@@ -44,8 +46,19 @@ class ScriptedConnection {
   }
 }
 
-const { pending } = vi.hoisted(() => ({ pending: [] as Array<ScriptedConnection | (() => Promise<ScriptedConnection>)> }));
+const { pending, nsm } = vi.hoisted(() => ({
+  pending: [] as Array<ScriptedConnection | (() => Promise<ScriptedConnection>)>,
+  nsm: { current: null as ReturnType<typeof import('./helpers/fakeNsm.js').createFakeNsm> | null, failCalls: 0 },
+}));
 vi.mock('@tytle-enclaves/native', () => ({
+  // The NSM device: the boot self-check asks its GetRandom (twice a try); `failCalls` asks fail as an ioctl error
+  nsmRequest: (request: Buffer) => {
+    if (nsm.failCalls > 0) {
+      nsm.failCalls--;
+      throw new Error('NSM ioctl failed');
+    }
+    return nsm.current!.nsmRequest(request);
+  },
   VsockListener: {
     bind: () => ({
       // Hands out the scripted connections (a function: one that arrives when it resolves), then waits forever (the
@@ -72,9 +85,17 @@ const REQUEST: EnclaveRequest = { id: 'req-1', url: 'https://ec.europa.eu/x', me
 
 beforeEach(() => {
   pending.length = 0;
+  nsm.current = createFakeNsm();
+  nsm.failCalls = 0;
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
+
+/** Every line the enclave wrote to its console. */
+const consoleLines = (): string[] => [
+  ...vi.mocked(console.log).mock.calls,
+  ...vi.mocked(console.error).mock.calls,
+].map((args) => args.map(String).join(' '));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -210,5 +231,128 @@ describe('a request slot is held while its handler runs (enclave review 2026-10-
       expect(conn.reply()).toMatchObject({ success: false, status: 500, error: 'no answer today' });
     }
     expect(handler).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe('nonce 3 and the self-check of the NSM\'s GetRandom (security review E2: the salt of every nonce-3 answer)', () => {
+  const OK: EnclaveResponse = { success: true, status: 200, headers: {}, rawBody: 'ok' };
+  const CHALLENGE = 'c'.repeat(64);
+
+  /**
+   * Starts an enclave whose boot check meets the NSM as `arrange` left it (three tries, a second apart: the timers are
+   * advanced past them), on `conns`, and gives their replies and the handler.
+   */
+  async function startOn(name: string, conns: ScriptedConnection[]) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      pending.push(...conns);
+      const handler = vi.fn(async (_request: EnclaveRequest): Promise<EnclaveResponse> => OK);
+      startEnclave({ name, hosts: [], customHandler: handler });
+      await vi.advanceTimersByTimeAsync(2_100);
+      for (const conn of conns) await conn.done;
+      return { replies: conns.map((c) => c.reply() as Record<string, unknown>), handler };
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+  const conn = (message: unknown) => new ScriptedConnection(frame(message), 65536);
+  const failEveryTry = () => queueAll(() => Buffer.alloc(256, 0));
+  /** Six GetRandom answers: every boot try (two asks each) gets one of `make`. */
+  const queueAll = (make: () => Buffer) => { for (let i = 0; i < 6; i++) nsm.current!.randomNext(make()); };
+
+  it('🔒 the reply to a ping is byte for byte what every release wrote, whatever the check says: an old parent reads it during a rolling reload', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_760_000_123_456);
+    const expected = frame({ type: 'pong', timestamp: 1_760_000_123_456 });
+    const sound = conn({ type: 'ping' });
+    await startOn('test-ping-bytes-ok', [sound]);
+    expect(Buffer.concat(sound.written)).toEqual(expected);
+    failEveryTry();
+    const failing = conn({ type: 'ping' });
+    // Anything but `nonce3Readiness: true` is no ask: the plain pong
+    const notAsking = conn({ type: 'ping', nonce3Readiness: 'yes' });
+    await startOn('test-ping-bytes-failing', [failing, notAsking]);
+    expect(Buffer.concat(failing.written)).toEqual(expected);
+    expect(Buffer.concat(notAsking.written)).toEqual(expected);
+  });
+
+  it('🔴 a ping that asks for it (a new parent) gets the state in its pong: ready, or unavailable with the reason', async () => {
+    const { replies: [ready] } = await startOn('test-ping-asks-ok', [conn({ type: 'ping', nonce3Readiness: true })]);
+    expect(ready).toEqual({ type: 'pong', timestamp: expect.any(Number), nonce3: 'ready' });
+    failEveryTry();
+    const { replies: [unavailable] } = await startOn('test-ping-asks-failing', [conn({ type: 'ping', nonce3Readiness: true })]);
+    expect(unavailable).toEqual({ type: 'pong', timestamp: expect.any(Number), nonce3: 'unavailable', nonce3Reason: 'all_zero' });
+  });
+
+  it.each([
+    ['short', () => queueAll(() => Buffer.alloc(30, 0x33))],
+    ['all_zero', () => queueAll(() => Buffer.alloc(256, 0))],
+    ['repeated', () => queueAll(() => Buffer.alloc(256, 0x44))],
+    ['nsm_error', () => { nsm.failCalls = 3; }],
+  ] as const)('🔴 GetRandom %s: a nonce-3 request is refused NONCE3_UNAVAILABLE, nonce 1 and 2 are served as before, the handler runs only for them', async (reason, arrange) => {
+    arrange();
+    const v3 = conn({ ...REQUEST, id: 'v3', challenge: CHALLENGE, nonceVersion: 3 });
+    const v1 = conn({ ...REQUEST, id: 'v1' });
+    const v2 = conn({ ...REQUEST, id: 'v2', challenge: CHALLENGE });
+    const { replies, handler } = await startOn(`test-nonce3-${reason}`, [v3, v1, v2]);
+    expect(replies[0]).toEqual({
+      success: false, status: 503, headers: {}, rawBody: '', code: 'NONCE3_UNAVAILABLE',
+      error: `NONCE3_UNAVAILABLE: this enclave cannot sign nonce version 3 now (its NSM GetRandom self-check: ${reason})`,
+    });
+    expect(replies[1]).toEqual(OK);
+    expect(replies[2]).toEqual(OK);
+    expect(handler.mock.calls.map(([r]) => r.id)).toEqual(['v1', 'v2']);
+    const lines = consoleLines();
+    expect(lines.some((l) => l.includes(`NSM GetRandom self-check FAILED (${reason}) after 3 tries`))).toBe(true);
+    for (const l of lines) expect(l).not.toMatch(/3333|4444/);
+  });
+
+  it('🔴 a sound NSM: a nonce-3 request goes to the handler', async () => {
+    const { replies, handler } = await startOn('test-nonce3-ok', [conn({ ...REQUEST, id: 'v3', challenge: CHALLENGE, nonceVersion: 3 })]);
+    expect(replies[0]).toEqual(OK);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(consoleLines().some((l) => l.includes('NSM GetRandom self-check passed'))).toBe(true);
+  });
+
+  it('🔴 an NSM error at boot, then a sound NSM: after the re-check window a nonce-3 request is served, with no restart', async () => {
+    nsm.failCalls = 3;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+    try {
+      const refused = conn({ ...REQUEST, id: 'early', challenge: CHALLENGE, nonceVersion: 3 });
+      const later = (): Promise<ScriptedConnection> => new Promise((resolve) => { arrive.push(resolve); });
+      const arrive: Array<(c: ScriptedConnection) => void> = [];
+      pending.push(refused, later);
+      const handler = vi.fn(async (_request: EnclaveRequest): Promise<EnclaveResponse> => OK);
+      startEnclave({ name: 'test-nonce3-heals', hosts: [], customHandler: handler });
+      await vi.advanceTimersByTimeAsync(2_100);
+      await refused.done;
+      expect(refused.reply()).toMatchObject({ status: 503, code: 'NONCE3_UNAVAILABLE' });
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      const served = conn({ ...REQUEST, id: 'healed', challenge: CHALLENGE, nonceVersion: 3 });
+      arrive[0](served);
+      await served.done;
+      expect(served.reply()).toEqual(OK);
+      expect(handler.mock.calls.map(([r]) => r.id)).toEqual(['healed']);
+      expect(consoleLines().some((l) => l.includes('passed on a re-check'))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the request log names the host only (security review E4)', () => {
+  it('🔴 a request whose path holds the number asked: the log line has its host, never its path or query', async () => {
+    const url = 'https://api.service.hmrc.gov.uk/organisations/vat/check-vat-number/lookup/123123123?x=987654321';
+    const conn = new ScriptedConnection(frame({ ...REQUEST, url }), 65536);
+    pending.push(conn);
+    startEnclave({ name: 'test-log-host', hosts: [], customHandler: vi.fn(async (): Promise<EnclaveResponse> => ({ success: true, status: 200, headers: {}, rawBody: '' })) });
+    await conn.done;
+    const lines = consoleLines();
+    expect(lines.some((l) => l.includes('api.service.hmrc.gov.uk'))).toBe(true);
+    for (const l of lines) {
+      expect(l).not.toContain('123123123');
+      expect(l).not.toContain('987654321');
+      expect(l).not.toContain('/organisations');
+    }
   });
 });

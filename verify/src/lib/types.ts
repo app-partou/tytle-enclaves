@@ -1,16 +1,16 @@
 /**
  * Types for the verification CLI.
- * AttestationDocument is duplicated from shared/src/attestor.ts to keep this package standalone.
+ * The attestation shapes are duplicated from shared/src/attestor.ts to keep this package standalone.
  */
 
 /**
- * What a check may rely on: the fields the NSM signs, itself (nsmDocument) or through the nonce (responseHash,
- * apiEndpoint, timestamp, challenge), and the bindings to them (nonce, bn254Hash). `attestationId`, `requestHash` and
- * `apiMethod` are NOT signed: the enclave mints the id and hashes the request, but neither enters the nonce or
- * user_data, so whoever hands over the JSON can write anything there. The CLI reports them as not signed, and never
- * requires them (enclave review 2026-10-09, E2b F-8).
+ * A nonce version 1 or 2 document. What a check may rely on: the fields the NSM signs, itself (nsmDocument) or through
+ * the nonce (responseHash, apiEndpoint, timestamp, challenge), and the bindings to them (nonce, bn254Hash).
+ * `attestationId`, `requestHash` and `apiMethod` are NOT signed: the enclave mints the id and hashes the request, but
+ * neither enters the nonce or user_data, so whoever hands over the JSON can write anything there. The CLI reports them
+ * as not signed, and never requires them (enclave review 2026-10-09, E2b F-8).
  */
-export interface AttestationDocument {
+export interface LegacyAttestationDocument {
   /** Not signed. */
   attestationId?: string;
   responseHash: string;
@@ -33,6 +33,55 @@ export interface AttestationDocument {
   nonceVersion?: 1 | 2;
   /** The caller's challenge (64 lowercase hex), echoed: present exactly when nonceVersion is 2. */
   challenge?: string;
+}
+
+/**
+ * A nonce version 3 document (VERIFICATION.md, "Nonce version 3"). Signed through the nonce: providerId, vectorVersion,
+ * disclosed, answerCommitment, requestCommitment, timestamp and challenge; the NSM's user_data is answerCommitment.
+ * `attestationId` is not signed. The opening (salt, requestHash, the request, the vector) is no part of the document:
+ * the enclave's answer carries it in its own field `opening`, beside `attestation`, and the CLI takes it only from
+ * there (--opening, and the vector by --bn254), checked against the two commitments.
+ */
+export interface AnswerAttestationDocument {
+  /** Not signed. */
+  attestationId?: string;
+  nonceVersion: 3;
+  providerId: string;
+  vectorVersion: number;
+  disclosed: string;
+  answerCommitment: string;
+  requestCommitment: string;
+  timestamp: number;
+  challenge: string;
+  nonce: string;
+  nsmDocument: string; // Base64 COSE_Sign1
+  pcrs: {
+    pcr0: string;
+    pcr1: string;
+    pcr2: string;
+  };
+}
+
+export type AttestationDocument = LegacyAttestationDocument | AnswerAttestationDocument;
+
+/** Whether a document is signed under nonce version 3. */
+export function isAnswerDocument(doc: AttestationDocument): doc is AnswerAttestationDocument {
+  return doc.nonceVersion === 3;
+}
+
+/**
+ * A nonce-3 answer's opening, as its holder gives it (--opening: the answer's `opening` field, as the enclave wrote it):
+ * the salt, and as many of the rest as they hold. Each part given is checked against what the document signs; a part
+ * not given checks nothing.
+ */
+export interface AnswerOpening {
+  salt: string;
+  /** The vector, base64 (or given by --bn254). */
+  vector?: string;
+  requestHash?: string;
+  requestUrl?: string;
+  requestMethod?: string;
+  requestHeaders?: Record<string, string>;
 }
 
 export interface Pcr0ServiceInfo {

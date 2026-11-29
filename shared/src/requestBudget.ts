@@ -2,7 +2,7 @@
  * One time budget for a whole enclave request (enclave audit 2026-10 F6; decision D-P1-11 "A", LJ 2026-10-08).
  *
  * The budgets run from the outside in, each longer than the one inside it, so no step works on for a caller that
- * already gave up: ai-agent-server 60 s for a whole call, data-bridge 45 s, the parent 35 s for the enclave's answer
+ * already gave up: the caller's own budget for a whole call (longer still), the parent 35 s for the enclave's answer
  * (parent/src/vsockClient.ts), the enclave 30 s for a request from the moment its connection arrived (the native
  * accept takes that time on the thread pool, so a connection that waited for the event loop gets no fresh budget:
  * enclave review 2026-10-09, E-1). Before, the enclave gave a handler 60 s - and that timer did not even stop it -

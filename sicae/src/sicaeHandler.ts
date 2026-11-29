@@ -108,7 +108,8 @@ function readSicaePage(html: string, nif: string): PageOutcome {
   if (parsed) {
     // The row names the number it answers for: another number's row is never signed under this one.
     if (parsed.rowNipc !== nif) {
-      return { kind: 'unreadable', detail: `the results row is for another NIPC (${parsed.rowNipc})` };
+      // Names no number: the detail is logged and answered (security review E4)
+      return { kind: 'unreadable', detail: 'the results row is for another NIPC' };
     }
     return { kind: 'found', result: parsed.result };
   }
@@ -279,6 +280,8 @@ interface SicaeParams {
 
 export const sicaeHandlerDef: HandlerDef<SicaeParams> = {
   name: 'sicae',
+  // Its nonce-3 answers name this provider; the schema's vector version is found when the factory starts
+  providerId: 'sicae',
   schema: SICAE_SCHEMA,
   manifestHash: MANIFEST_HASH,
   policies: HANDLER_MANIFEST.policies,
@@ -293,11 +296,12 @@ export const sicaeHandlerDef: HandlerDef<SicaeParams> = {
     if (nif !== undefined && typeof nif !== 'string') {
       throw new Error(`Invalid NIF: must be text, not ${Array.isArray(nif) ? 'an array' : typeof nif}`);
     }
+    // The errors name no digit of it: they are logged and answered (security review E4)
     if (!nif || !/^\d{9}$/.test(nif)) {
-      throw new Error(`Invalid NIF: "${nif ?? ''}" - must be exactly 9 digits`);
+      throw new Error('Invalid NIF: must be exactly 9 digits');
     }
     if (!hasValidNifCheckDigit(nif)) {
-      throw new Error(`Invalid NIF: "${nif}" fails its check digit`);
+      throw new Error('Invalid NIF: fails its check digit');
     }
 
     return { nif };

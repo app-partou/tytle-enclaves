@@ -8,8 +8,7 @@
  * Both must pass for an enclave to be marked healthy.
  *
  * It also reports each vsock proxy on the host (P0.5 step 3): the enclaves reach their upstreams only through them,
- * and from June to October 2026 every proxy crash-looped while this check said healthy
- * (docs/ENCLAVE_ATTESTATION_AUDIT_2026_10.md §0 in the main repo).
+ * and from June to October 2026 every proxy crash-looped while this check said healthy (enclave audit 2026-10).
  *
  * Nothing here holds the event loop: nitro-cli and systemctl run as child processes the parent does not wait on, and the
  * pings read in slices (shared vsockWait.ts), all at once. A check took up to 11 s before, and the parent served
@@ -26,9 +25,8 @@ export type ProxyState = 'up' | 'down';
 export interface HealthStatus {
   /**
    * Every enclave is RUNNING and answers its ping; /health answers 200 when it is, else 503. A down proxy is
-   * reported in `proxies` and does not change it: the host's watchdog (infra/scripts/enclave-watchdog.sh in the
-   * main repo) reads 503 as "the parent is up and an enclave is not", its enclave-parent-unhealthy alarm says so,
-   * and its proxy gauge pages a down proxy on its own.
+   * reported in `proxies` and does not change it: the host's watchdog reads 503 as "the parent is up and an enclave
+   * is not", its alarm says so, and its proxy gauge pages a down proxy on its own.
    */
   healthy: boolean;
   enclaves: EnclaveStatus[];
@@ -50,12 +48,22 @@ interface EnclaveStatus {
    * pinged or did not say (audit §5.1 F1). The host's watchdog publishes the largest and alarms on it.
    */
   clockDriftMs: number | null;
+  /**
+   * Whether the enclave can sign nonce version 3 (vsockClient PingResult): 'unknown' when it was not pinged or its pong
+   * names no state (an image from before the self-check). The state does not decide `healthy` (an enclave whose
+   * self-check fails still serves nonce 1 and 2; a host's readiness check can fail on 'unavailable' by name). But the
+   * asking ping may run the enclave's synchronous re-check, so a slow NSM can delay its pong, as it delays any
+   * attestation, and a pong past the ping's budget reads as unresponsive, as any late pong does.
+   */
+  nonce3: 'ready' | 'unavailable' | 'unknown';
+  /** Why nonce 3 is unavailable, as the enclave names it. */
+  nonce3Reason?: string;
   healthy: boolean;
 }
 
-/** Where the proxy units are installed (infra/lib/nitro-enclave-stack.ts writes them; the reload and watchdog read them). */
+/** Where the proxy units are installed (the host's provisioning writes them; the reload and watchdog read them). */
 const UNIT_DIR = '/etc/systemd/system';
-/** vsock-proxy-<name>.service: the names the infra gives the units (infra/lib/enclaveServices.ts VSOCK_PROXIES). */
+/** vsock-proxy-<name>.service: the names the host's provisioning gives the units. */
 const PROXY_UNIT_RE = /^vsock-proxy-([a-z0-9][a-z0-9-]*)\.service$/;
 const SYSTEMCTL_TIMEOUT_MS = 2_000;
 const NITRO_CLI_TIMEOUT_MS = 5_000;
@@ -81,10 +89,14 @@ async function enclaveStatuses(): Promise<EnclaveStatus[]> {
 
       let connectivity: EnclaveStatus['connectivity'] = 'untested';
       let clockDriftMs: number | null = null;
+      let nonce3: EnclaveStatus['nonce3'] = 'unknown';
+      let nonce3Reason: string | undefined;
       if (isRunning) {
         const ping = await pingEnclave(route.cid, route.port);
         connectivity = ping.responsive ? 'responsive' : 'unresponsive';
         clockDriftMs = ping.clockDriftMs;
+        nonce3 = ping.nonce3;
+        nonce3Reason = ping.nonce3Reason;
       }
 
       return {
@@ -93,6 +105,8 @@ async function enclaveStatuses(): Promise<EnclaveStatus[]> {
         state: state?.State || 'NOT_FOUND',
         connectivity,
         clockDriftMs,
+        nonce3,
+        ...(nonce3Reason === undefined ? {} : { nonce3Reason }),
         healthy: isRunning && connectivity === 'responsive',
       };
     }),

@@ -11,6 +11,9 @@ import type { VsockStream } from '@tytle-enclaves/native';
 import { readMessage, writeMessage } from './protocol.js';
 import { createRequestHandler } from './requestHandler.js';
 import { toErrorMessage } from './errorUtils.js';
+import { ANSWER_NONCE_VERSION } from './answerFormat.js';
+import { NONCE3_UNAVAILABLE, createNonce3Readiness } from './nonce3Readiness.js';
+import { logHostOf } from './sanitize.js';
 import { ANSWER_GRACE_MS, ANSWER_WRITE_MS, RequestDeadlineError, requestBudget, type RequestBudget } from './requestBudget.js';
 import type { EnclaveConfig, EnclaveRequest, EnclaveResponse } from './types.js';
 
@@ -48,6 +51,16 @@ const REQUEST_READ_DEADLINE_MS = 10_000;
  * takes that time): the handler's reads, retries and KMS call take what is left of it, and an answer still not given
  * ANSWER_GRACE_MS after it is a 504, inside the parent's 35 s. It was a 60 s timer, longer than the parent's 30 s, that
  * never stopped the handler.
+ *
+ * Before it listens, the enclave checks the NSM's random number generator, which every nonce-3 salt comes from
+ * (nonce3Readiness.ts; security review E2): three tries a second apart, then, while it fails, again at most every 15 s
+ * when a nonce-3 request or a ping that asks for it needs the answer. While it fails, a nonce-3 request is refused with
+ * NONCE3_UNAVAILABLE (503) before anything is fetched; nonce 1 and 2, which never draw from GetRandom, are served
+ * exactly as before. The reply to a ping stays byte for byte the pong every release wrote (an old parent reads it during
+ * a rolling reload); a ping that asks (`nonce3Readiness: true`, which only a new parent sends) gets the state in two
+ * more fields of its pong, which the parent's /health reports per enclave, for a host's readiness check to read. While
+ * the check fails, an asking ping may run the synchronous re-check, so a slow NSM can delay that pong, as it delays any
+ * attestation. Only outcomes are logged, never a byte.
  */
 export function startEnclave(config: EnclaveConfig): void {
   const processRequest = config.customHandler || createRequestHandler(config);
@@ -57,9 +70,14 @@ export function startEnclave(config: EnclaveConfig): void {
     activeHandlers--;
   };
 
+  /** Whether nonce 3 can be signed: its boot check runs before the first connection is accepted. */
+  const nonce3 = createNonce3Readiness({ name: config.name });
+
   const main = async (): Promise<void> => {
     console.log(`[enclave:${config.name}] Starting on vsock port ${VSOCK_PORT} (max concurrent: ${MAX_CONCURRENT})`);
     console.log(`[enclave:${config.name}] Allowed hosts: ${config.hosts.map((h) => h.hostname).join(', ')}`);
+
+    await nonce3.boot();
 
     const listener = VsockListener.bind(VSOCK_PORT);
     console.log(`[enclave:${config.name}] Listening for connections...`);
@@ -108,12 +126,34 @@ export function startEnclave(config: EnclaveConfig): void {
 
       if ('type' in message && (message as { type: string }).type === 'ping') {
         // The enclave's own clock: the parent reports how far it drifted (audit §5.1 F1). Diagnostic only - the
-        // attestation time follows the hypervisor's signed one (attestor.ts).
+        // attestation time follows the hypervisor's signed one (attestor.ts). The pong is the one every release wrote;
+        // only a ping that asks for the nonce-3 state (a new parent's) gets it, in two more fields. Asking may run the
+        // synchronous re-check (at most once per 15 s while it fails), so a slow NSM can delay this pong, as it delays
+        // any attestation; the clock is read after it.
+        if ((message as { nonce3Readiness?: unknown }).nonce3Readiness === true) {
+          const state = nonce3.current();
+          const pong = { type: 'pong', timestamp: Date.now() };
+          await writeMessage(conn, state.ready ? { ...pong, nonce3: 'ready' } : { ...pong, nonce3: 'unavailable', nonce3Reason: state.reason }, writeBy);
+          return;
+        }
         await writeMessage(conn, { type: 'pong', timestamp: Date.now() }, writeBy);
         return;
       }
 
       const request = message as EnclaveRequest;
+
+      // Nonce 3 only: its salt is drawn from GetRandom. Nonce 1 and 2 go on as before, whatever the check says.
+      if (request.nonceVersion === ANSWER_NONCE_VERSION) {
+        const state = nonce3.current();
+        if (!state.ready) {
+          const refused: EnclaveResponse = {
+            success: false, status: 503, headers: {}, rawBody: '', code: NONCE3_UNAVAILABLE,
+            error: `${NONCE3_UNAVAILABLE}: this enclave cannot sign nonce version ${ANSWER_NONCE_VERSION} now (its NSM GetRandom self-check: ${state.reason})`,
+          };
+          await writeMessage(conn, refused, writeBy);
+          return;
+        }
+      }
 
       if (activeHandlers >= MAX_CONCURRENT) {
         const busyResp: EnclaveResponse = {
@@ -155,7 +195,8 @@ export function startEnclave(config: EnclaveConfig): void {
     budget: RequestBudget,
     writeBy: { deadlineMs: number },
   ): Promise<void> {
-    console.log(`[enclave:${name}] Request ${request.id}: ${request.method} ${request.url}`);
+    // The host only: a request's path or query can hold the number asked (security review E4).
+    console.log(`[enclave:${name}] Request ${request.id}: ${request.method} ${logHostOf(String(request.url))}`);
 
     const response = await withTimeout(
       handling,

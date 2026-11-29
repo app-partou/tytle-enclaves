@@ -1,6 +1,5 @@
 /**
- * The narrow role's sessions (hostCredentials.ts; enclave audit P1.7, review E2b F-12, the main repository's
- * KMS_ALARM_PLAN.md part 4): the parent's own fetch calls and its SigV4 signature run for real against a fake IMDS and
+ * The narrow role's sessions (hostCredentials.ts; enclave audit P1.7, review E2b F-12): the parent's own fetch calls and its SigV4 signature run for real against a fake IMDS and
  * a fake STS on 127.0.0.1 (helpers/fakeImds.ts, IMDSv2 as a host that requires it answers; helpers/fakeSts.ts, STS's
  * Query API). Only IMDS, STS and the clock are stand-ins.
  *

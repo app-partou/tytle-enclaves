@@ -8,8 +8,7 @@
  * scripts/rotate-pcr0.sh printed "New PCR0: (empty) ... CHANGED" for a failed build, read every SSM error as
  * "(not set)", and its --apply wrote any PCR0 to SSM: the record unchecked, the commit and the previous pin not kept.
  * It now fails on a failed build or SSM read, says whether the build is the committed one (and fails when it is not),
- * and writes nothing. The main repository's enclave reload publishes each pin, once its enclave runs, with the record
- * checked and the previous pin kept.
+ * and writes nothing. The host's enclave reload publishes each pin, with the record checked and the previous pin kept.
  *
  * The scripts run for real (bash, recipe.mjs, tar). Only `docker` and `aws` are swapped, for helpers/fakeDocker.mjs and
  * helpers/fakeAws.mjs on PATH, which record each call. "(red)": fails on the scripts before this change; "(lock)":
@@ -176,7 +175,7 @@ describe('scripts/rotate-pcr0.sh: the PCR0 of a build, the record and SSM - and 
   it('--apply writes nothing, builds nothing, and names the door that publishes pins (red)', () => {
     const r = runScript('scripts/rotate-pcr0.sh', ['vies', '--apply'], { FAKE_AWS_SSM_VALUE: 'ab'.repeat(48) });
     expect(r.status).toBe(2);
-    expect(r.stderr).toContain('infra/scripts/enclave-reload.sh');
+    expect(r.stderr).toContain("The host's enclave reload publishes each pin");
     expect(did(r.aws, 'ssm', 'put-parameter')).toBe(false);
     expect(did(r.docker, 'buildx', 'build')).toBe(false);
   });

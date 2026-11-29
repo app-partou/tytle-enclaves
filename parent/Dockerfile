@@ -8,8 +8,8 @@
 #
 # IMPORTANT: Uses glibc base images (rust:1.83-slim + node:22-slim, Debian 12, glibc 2.36)
 # because the extracted files run on the EC2 host (Amazon Linux 2023, glibc), with the host's
-# own /usr/bin/node: Amazon Linux 2023's nodejs22 package (Node.js 22 LTS; the main repository's
-# infra/lib/nitro-enclave-stack.ts installs it). Both bases are pinned by digest (resolved 2026-10-08;
+# own /usr/bin/node: Amazon Linux 2023's nodejs22 package (Node.js 22 LTS; the host's provisioning
+# installs it). Both bases are pinned by digest (resolved 2026-10-08;
 # update via: docker buildx imagetools inspect <image>), as in the enclave Dockerfiles.
 # The enclave Dockerfiles use Alpine (musl) because they run inside Docker.
 # A musl-compiled .node binary won't dlopen in a glibc Node.js runtime.

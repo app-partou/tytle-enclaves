@@ -91,7 +91,8 @@ export async function proxyFetch(
     const timer = setTimeout(() => {
       // Destroy the underlying socket to prevent FD leak on timeout
       duplex?.destroy();
-      reject(new Error(`proxyFetch timeout after ${timeoutMs}ms to ${hostname}${path}`));
+      // The host only: the path can hold the number asked, and this message is logged and answered (security review E4)
+      reject(new Error(`proxyFetch timeout after ${timeoutMs}ms to ${hostname}`));
     }, timeoutMs);
 
     try {
@@ -189,7 +190,8 @@ export async function proxyFetchPlain(
     const timer = setTimeout(() => {
       // Destroy the underlying socket to prevent FD leak on timeout
       duplex?.destroy();
-      reject(new Error(`proxyFetchPlain timeout after ${timeoutMs}ms to ${hostname}${path}`));
+      // The host only: the path can hold the number asked, and this message is logged and answered (security review E4)
+      reject(new Error(`proxyFetchPlain timeout after ${timeoutMs}ms to ${hostname}`));
     }, timeoutMs);
 
     try {
