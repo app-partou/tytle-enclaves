@@ -5,7 +5,12 @@
  * nonce, user_data and public_key it was asked to sign, with fixed PCRs. Nothing is signed (the signature
  * is zero bytes): the enclave never verifies its own document, the verifiers do, with real chains.
  * Every request is recorded so a test can read exactly what the enclave asked the NSM to sign.
+ *
+ * It also answers the NSM API's GetRandom (the CBOR text "GetRandom") as the device does: {GetRandom: {random}}, 256
+ * random bytes unless a test queued its own (`randomNext`). Those asks are counted apart (`randomAsks`), so `asks`
+ * stays the list of attestations.
  */
+import crypto from 'node:crypto';
 import cbor from 'cbor';
 
 export const FAKE_PCRS = {
@@ -27,8 +32,14 @@ export interface NsmAsk {
  */
 export function createFakeNsm(timestampMs: number | bigint | null = 1_760_000_000_000) {
   const asks: NsmAsk[] = [];
+  const queuedRandom: Buffer[] = [];
+  const random = { asks: 0 };
   function nsmRequest(request: Buffer): Buffer {
-    const decoded = cbor.decodeFirstSync(request) as { Attestation?: { nonce?: Buffer | null; user_data?: Buffer | null; public_key?: Buffer | null } };
+    const decoded = cbor.decodeFirstSync(request) as 'GetRandom' | { Attestation?: { nonce?: Buffer | null; user_data?: Buffer | null; public_key?: Buffer | null } };
+    if (decoded === 'GetRandom') {
+      random.asks++;
+      return cbor.encode({ GetRandom: { random: queuedRandom.shift() ?? crypto.randomBytes(256) } });
+    }
     const att = decoded.Attestation;
     if (!att) throw new Error('fake NSM: not an Attestation request');
     const ask: NsmAsk = { nonce: att.nonce ?? null, userData: att.user_data ?? null, publicKey: att.public_key ?? null };
@@ -51,5 +62,16 @@ export function createFakeNsm(timestampMs: number | bigint | null = 1_760_000_00
     const cose = cbor.encode([cbor.encode(new Map([[1, -35]])), new Map(), payload, Buffer.alloc(96)]);
     return cbor.encode({ Attestation: { document: cose } });
   }
-  return { nsmRequest, asks };
+  return {
+    nsmRequest,
+    asks,
+    /** How many GetRandom requests the NSM answered. */
+    get randomAsks(): number {
+      return random.asks;
+    },
+    /** The bytes the next GetRandom answers with, once (queued in order). */
+    randomNext(bytes: Buffer): void {
+      queuedRandom.push(bytes);
+    },
+  };
 }

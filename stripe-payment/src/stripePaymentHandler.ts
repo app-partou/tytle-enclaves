@@ -46,7 +46,7 @@ import { HANDLER_MANIFEST, MANIFEST_HASH, STRIPE_API_VERSION } from './manifest.
 
 /**
  * The enclave's allowlist, each over its host vsock-proxy port, HTTPS: Stripe's API, and KMS to open a sealed key
- * (shared KMS_HOST; the main repo's host test reads these literals to build the host's proxies).
+ * (shared KMS_HOST; the host's proxy configuration is built from these literals).
  */
 export const STRIPE_HOSTS: AllowedHost[] = [
   { hostname: 'api.stripe.com', vsockProxyPort: 8446 },
@@ -291,6 +291,8 @@ async function ownAccountOf(apiKey: string, host: AllowedHost, ctx: HandlerConte
 
 export const stripePaymentHandlerDef: HandlerDef<StripeParams> = {
   name: 'stripe-payment',
+  // Its nonce-3 answers name this provider; the schema's vector version is found when the factory starts
+  providerId: 'stripe_payment',
   schema: STRIPE_PAYMENT_SCHEMA,
   manifestHash: MANIFEST_HASH,
   policies: HANDLER_MANIFEST.policies,

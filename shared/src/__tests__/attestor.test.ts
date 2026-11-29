@@ -1,7 +1,7 @@
 /**
  * attest() with only the NSM device replaced (helpers/fakeNsm.ts): the nonce, the CBOR request and the
- * COSE decoding run for real. The nonce preimages are the contract with the verifier (the main repo's
- * nsmNonceOf; its nonceFormula.drift.test.ts reads this repo's attestor.ts as text).
+ * COSE decoding run for real. The nonce preimages are the contract with every verifier (a verifier's own copy of
+ * them can be held to attestor.ts as text).
  * attest() takes its options as an object since the challenge release; the behaviour locks that hold
  * across that change run through the handler factory (handlerFactory.challenge.test.ts).
  */

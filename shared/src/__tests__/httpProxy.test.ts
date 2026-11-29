@@ -130,6 +130,29 @@ describe('proxyFetchPlain - replies it reads completely (locks)', () => {
   });
 });
 
+describe('a fetch that times out names the host only (security review E4)', () => {
+  it('🔴 plain HTTP: the timeout message - logged by the handler factory and sent in its error answer - has the host, never the path that holds the number', async () => {
+    connect.mockReturnValue(new BlockingVsock({ sends: [], socketTimeoutSecs: 1 }));
+    const err = await proxyFetchPlain(8445, 'api.example.invalid', 'GET', '/lookup/123123123?ref=987654321', {}, undefined, 600)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe('proxyFetchPlain timeout after 600ms to api.example.invalid');
+  });
+
+  it('🔴 TLS: the same, host only', async () => {
+    scripted();
+    // A TLS session that is set up and never answers
+    tlsConnect.mockImplementation((_opts: unknown, onSecure: () => void) => {
+      setImmediate(onSecure);
+      return Object.assign(new EventEmitter(), { write: vi.fn(), destroy: vi.fn() });
+    });
+    const err = await proxyFetch(8444, 'api.example.invalid', 'GET', '/organisations/vat/check-vat-number/lookup/123123123', {}, undefined, 300)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe('proxyFetch timeout after 300ms to api.example.invalid');
+  });
+});
+
 describe('a reply complete by its own framing is read before the connection ends (enclave review 2026-10-09, E1 F-3)', () => {
   // A server may keep the connection open after a whole answer, whatever `Connection: close` asked. Read at the end of
   // the connection alone, its answer became a timeout. Real clock: the server's socket blocks each read for up to a

@@ -78,6 +78,16 @@ describe('verifyNonce', () => {
     expect(result.valid).toBe(false);
   });
 
+  it('🔴 a nonce with one hex character more, or a non-hex tail, is invalid: compared at its exact length (security review E5)', () => {
+    const fields = { responseHash: 'abc123', apiEndpoint: 'example.com/api', timestamp: 1700000000 };
+    const nonce = computeNonce(fields.responseHash, fields.apiEndpoint, fields.timestamp);
+    // Buffer.from(_, 'hex') drops an odd last digit and stops at the first pair that is not hex: both read as the nonce
+    expect(verifyNonce({ ...fields, nonce: `${nonce}0` } as AttestationDocument).valid).toBe(false);
+    expect(verifyNonce({ ...fields, nonce: `${nonce}zz` } as AttestationDocument).valid).toBe(false);
+    expect(verifyNonce({ ...fields, nonce } as AttestationDocument).valid).toBe(true);
+    expect(verifyNonce({ ...fields, nonce: nonce.toUpperCase() } as AttestationDocument).valid).toBe(true);
+  });
+
   it('returns invalid for different-length nonce', () => {
     const attestation = {
       responseHash: 'abc123',

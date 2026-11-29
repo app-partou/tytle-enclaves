@@ -13,7 +13,7 @@ import {
 import type { FieldDef } from '../bn254Codec.js';
 
 // =============================================================================
-// Decoder (mirrors data-bridge/src/attestation/providers/bn254Codec.ts)
+// Decoder (as a verifier decodes a vector)
 // Inlined here so encoder↔decoder roundtrip can be verified in one test suite.
 // =============================================================================
 

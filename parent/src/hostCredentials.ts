@@ -4,9 +4,8 @@
  * gets them and sends them with the request.
  *
  * They are a session of the NARROW role (`tytle-<env>-enclave-kms-decrypt`, ENCLAVE_KMS_ROLE_ARN in the parent's unit),
- * never the host role's own credentials (enclave review 2026-10-09, E2b F-12; the main repository's
- * docs/enclave-audit-2026-10/plans/KMS_ALARM_PLAN.md part 4, LJ 2026-10-14). The narrow role has no policy of its own:
- * its one power is the KMS key policy's Decrypt, for the Stripe enclave's image only (infra/lib/nitro-enclave-stack.ts).
+ * never the host role's own credentials (enclave review 2026-10-09, E2b F-12). The narrow role has no policy of its own:
+ * its one power is the KMS key policy's Decrypt, for the Stripe enclave's image only (SECURITY.md, "Sealed Secrets").
  * So what the parent hands out opens a sealed secret and nothing more. The host role's credentials can also write the
  * PCR0 pins data-bridge trusts, pull from ECR, write logs and metrics, and use Session Manager: they never leave the
  * parent. And the parent still sends a session only with a request that sends a sealed secret (enclaveRouter.ts

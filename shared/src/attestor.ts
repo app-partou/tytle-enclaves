@@ -2,10 +2,18 @@
  * NSM Attestor — creates Nitro Enclave attestation documents.
  *
  * Flow:
- * 1. CBOR-encode the NSM request: {"Attestation": {"nonce": <bytes>, "user_data": null, "public_key": null}}
+ * 1. CBOR-encode the NSM request: {"Attestation": {"nonce": <bytes>, "user_data": <bytes or null>, "public_key": null}}
  * 2. Send via ioctl to /dev/nsm (through native addon)
  * 3. Decode COSE_Sign1 response: [protected, unprotected, payload, signature]
  * 4. Extract PCR0-2 from payload.pcrs Map<number, Buffer>
+ *
+ * Two kinds of data attestation (VERIFICATION.md, "The nonce"):
+ * - attest(): nonce version 1 (no challenge) or 2 (the caller's challenge appended), user_data = SHA-256 of the
+ *   vector. What every request that names no nonce version gets, byte for byte as before.
+ * - attestAnswer(): nonce version 3, asked by name (the request's nonceVersion: 3) and always with a challenge: the
+ *   nonce names the provider, the vector version, the disclosed outcome and two SALTED commitments (answerFormat.ts),
+ *   and user_data is the answer commitment. The salt is 31 bytes from the NSM's own random number generator. It gives
+ *   the public document and, apart from it, the opening: the answer carries them in two sibling fields.
  *
  * CBOR encoding/decoding is done in TypeScript (cbor npm) for auditability.
  * The Rust layer is just a thin ioctl wrapper.
@@ -14,10 +22,19 @@
 import crypto from 'node:crypto';
 import cbor from 'cbor';
 import { nsmRequest } from '@tytle-enclaves/native';
+import {
+  ANSWER_NONCE_VERSION,
+  answerCommitmentOf,
+  disclosedOf,
+  nonceV3Of,
+  requestCommitmentOf,
+  requestHashOf,
+  type EnclaveProviderId,
+} from './answerFormat.js';
 
 /**
- * A caller challenge: 32 bytes as 64 lowercase hex. The same rule as the verifier's CHALLENGE_PATTERN
- * (packages/attestation-core in the main repo), so a challenge the enclave signs is one it can check.
+ * A caller challenge: 32 bytes as 64 lowercase hex. The verifiers read a challenge by the same rule, so a challenge the
+ * enclave signs is one they can check.
  */
 export const CHALLENGE_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -34,6 +51,29 @@ export class InvalidChallengeError extends Error {
 export function assertChallenge(challenge: unknown): asserts challenge is string | undefined {
   if (challenge !== undefined && (typeof challenge !== 'string' || !CHALLENGE_PATTERN.test(challenge))) {
     throw new InvalidChallengeError();
+  }
+}
+
+/** A request's nonceVersion that is neither absent nor 3, or 3 without a challenge: refused before anything is fetched. */
+export class InvalidNonceVersionError extends Error {
+  readonly code = 'INVALID_NONCE_VERSION' as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidNonceVersionError';
+  }
+}
+
+/**
+ * Throws InvalidNonceVersionError unless `nonceVersion` is absent, or is 3 with a challenge. Absent keeps every answer
+ * as it was (version 1 without a challenge, 2 with one); any other value is refused, never read as another version.
+ */
+export function assertNonceVersion(nonceVersion: unknown, challenge: unknown): void {
+  if (nonceVersion === undefined) return;
+  if (nonceVersion !== ANSWER_NONCE_VERSION) {
+    throw new InvalidNonceVersionError(`nonceVersion must be ${ANSWER_NONCE_VERSION} when given`);
+  }
+  if (challenge === undefined) {
+    throw new InvalidNonceVersionError(`nonce version ${ANSWER_NONCE_VERSION} needs a challenge`);
   }
 }
 
@@ -122,16 +162,13 @@ export async function attest(
     .update(rawBody)
     .digest('hex');
 
-  // Hash the request config
-  const requestHash = crypto
-    .createHash('sha256')
-    .update(`${url}|${apiMethod}|${JSON.stringify(requestHeaders)}`)
-    .digest('hex');
+  // Hash the request config: SHA-256(url|method|JSON(headers))
+  const requestHash = requestHashOf(url, apiMethod, requestHeaders);
 
   // Compute nonce. Version 1: SHA-256(responseHash|apiEndpoint|timestamp). Version 2 appends the
-  // caller's challenge, so the document answers THIS request (P1.3). Pipe delimiter prevents domain
-  // collisions from field concatenation. The two preimages are written out in full: the main repo's
-  // nonceFormula.drift.test.ts reads them as text and holds them to the verifier's nsmNonceOf.
+  // caller's challenge, so the document answers THIS request. Pipe delimiter prevents domain
+  // collisions from field concatenation. The two preimages are written out in full: a verifier's
+  // own copy of them can be held to this text.
   const nonceVersion: 1 | 2 = challenge === undefined ? 1 : 2;
   const nonceHash = crypto.createHash('sha256');
   if (challenge === undefined) {
@@ -158,6 +195,170 @@ export async function attest(
     nonce,
     nonceVersion,
     ...(challenge === undefined ? {} : { challenge }),
+  };
+}
+
+/** What a nonce-3 answer signs over, beside the request: the provider, its vector version, the vector and the challenge. */
+export interface AnswerAttestOptions {
+  providerId: EnclaveProviderId;
+  /** The 1-based position of the vector's schema in the provider's vector versions (answerFormat.ts). */
+  vectorVersion: number;
+  /** The vector the handler encoded: N x 32 bytes, big-endian. */
+  vector: Uint8Array;
+  /** The caller's challenge (64 lowercase hex): required. */
+  challenge: string;
+}
+
+/**
+ * A nonce-3 answer's attestation document (VERIFICATION.md, "Nonce version 3"): the public part only - the provider,
+ * the vector version, the disclosed words, the two commitments, the time, the challenge, the nonce, the NSM document and
+ * its PCRs. No plain hash of the response, the vector or the endpoint is in it, and none of the opening: each can hold
+ * the number asked, and a caller may forward this object as it is.
+ */
+export interface AnswerAttestationDocument {
+  attestationId: string;
+  nonceVersion: typeof ANSWER_NONCE_VERSION;
+  challenge: string;
+  providerId: EnclaveProviderId;
+  vectorVersion: number;
+  disclosed: string;
+  answerCommitment: string;
+  requestCommitment: string;
+  /** Unix seconds, in the nonce: the hypervisor's time as the enclave last read it (see attestationTimeSec). */
+  timestamp: number;
+  nonce: string;
+  nsmDocument: string; // Base64 COSE_Sign1
+  pcrs: {
+    pcr0: string;
+    pcr1: string;
+    pcr2: string;
+  };
+}
+
+/**
+ * A nonce-3 answer's OPENING, for the caller alone: the salt, the request hash and the request it hashes (url, method
+ * and the exact header object, its secrets stripped and the manifest hash added); the vector is the answer's `bn254`.
+ * It travels in its own field `opening`, beside `attestation` and never inside it (security review E1): whoever
+ * forwards the attestation object unchanged forwards nothing that identifies the number.
+ */
+export interface AnswerOpening {
+  /** 31 bytes from the NSM, 62 lowercase hex. */
+  salt: string;
+  /** SHA-256(requestUrl|requestMethod|JSON(requestHeaders)). */
+  requestHash: string;
+  requestUrl: string;
+  requestMethod: string;
+  requestHeaders: Record<string, string>;
+}
+
+/** What attestAnswer gives: the public document and, apart from it, its opening. */
+export interface AnswerAttestation {
+  attestation: AnswerAttestationDocument;
+  opening: AnswerOpening;
+}
+
+/** The salt's length in bytes: below the BN254 modulus as an integer, whatever its bytes. */
+const SALT_BYTES = 31;
+
+/**
+ * The bytes one NSM GetRandom answers: the request is the NSM API's GetRandom (the CBOR text "GetRandom"), the answer
+ * {"GetRandom": {"random": <bytes>}}. THROWS for an answer without them (an NSM error).
+ */
+function nsmRandomBytes(): Buffer {
+  const envelope = cbor.decodeFirstSync(nsmRequest(Buffer.from(cbor.encode('GetRandom'))));
+  const random: unknown = envelope?.GetRandom?.random;
+  if (!(random instanceof Uint8Array)) throw new Error('NSM GetRandom answered no random bytes');
+  return Buffer.from(random);
+}
+
+/**
+ * 31 bytes from the NSM's random number generator, as 62 lowercase hex: one nonce-3 answer's salt (the first 31 bytes
+ * of a GetRandom answer). An answer without them (an NSM error, a short answer) throws: nothing is signed without a salt.
+ */
+export function nsmSalt(): string {
+  const random = nsmRandomBytes();
+  if (random.length < SALT_BYTES) throw new Error('NSM GetRandom answered no random bytes');
+  return random.subarray(0, SALT_BYTES).toString('hex');
+}
+
+/** What the boot self-check of the NSM's GetRandom found: sound, or why not (never the bytes). */
+export type NsmRandomSelfCheck =
+  | { ok: true }
+  | { ok: false; reason: 'nsm_error' | 'short' | 'all_zero' | 'repeated' };
+
+/**
+ * The boot self-check of the NSM's random number generator (security review E2), which every nonce-3 salt comes from:
+ * GetRandom asked twice. Unsound when either answer fails (an NSM error), is shorter than a salt, has a salt's worth of
+ * zero bytes, or when the two give the same salt. The enclave runs it at start, three tries a second apart, and again
+ * while it fails, at most every 15 s (nonce3Readiness.ts); while it fails, nonce-3 requests are refused
+ * (NONCE3_UNAVAILABLE) and nonce 1 and 2 are served as before (createEnclave.ts). It returns the outcome only: no byte
+ * it read leaves this function.
+ */
+export function nsmRandomSelfCheck(): NsmRandomSelfCheck {
+  let first: Buffer;
+  let second: Buffer;
+  try {
+    first = nsmRandomBytes();
+    second = nsmRandomBytes();
+  } catch {
+    return { ok: false, reason: 'nsm_error' };
+  }
+  if (first.length < SALT_BYTES || second.length < SALT_BYTES) return { ok: false, reason: 'short' };
+  const [a, b] = [first.subarray(0, SALT_BYTES), second.subarray(0, SALT_BYTES)];
+  if (a.every((byte) => byte === 0) || b.every((byte) => byte === 0)) return { ok: false, reason: 'all_zero' };
+  if (a.equals(b)) return { ok: false, reason: 'repeated' };
+  return { ok: true };
+}
+
+/**
+ * Create a nonce-3 attestation (VERIFICATION.md, "Nonce version 3"): draw the salt from the NSM, commit to the vector
+ * (the answer commitment, the NSM document's user_data) and to the request (the request commitment), disclose the
+ * provider's outcome fields, and sign the nonce over those public parts.
+ *
+ * @param url - Full request URL, as the handler sent it
+ * @param method - HTTP method
+ * @param requestHeaders - The request headers it hashes, secrets stripped and the manifest hash added
+ */
+export async function attestAnswer(
+  url: string,
+  method: string,
+  requestHeaders: Record<string, string>,
+  options: AnswerAttestOptions,
+): Promise<AnswerAttestation> {
+  const { providerId, vectorVersion, vector, challenge } = options;
+  // Before anything is drawn or signed: a nonce-3 answer always answers a challenge, and only a well-formed one.
+  assertChallenge(challenge);
+  if (challenge === undefined) throw new InvalidNonceVersionError(`nonce version ${ANSWER_NONCE_VERSION} needs a challenge`);
+
+  const timestamp = attestationTimeSec();
+  const attestationId = `enc-${crypto.randomUUID()}`;
+  const requestHash = requestHashOf(url, method, requestHeaders);
+
+  const salt = nsmSalt();
+  const answerCommitment = answerCommitmentOf({ providerId, vectorVersion, vector, salt });
+  const requestCommitment = requestCommitmentOf(salt, requestHash);
+  const disclosed = disclosedOf(providerId, vectorVersion, vector);
+  const nonce = nonceV3Of({ providerId, vectorVersion, disclosed, answerCommitment, requestCommitment, timestamp, challenge });
+
+  const { nsmDocument, pcrs, signedAtMs, answeredAtMs } = await requestNsmAttestation(nonce, answerCommitment);
+  hypervisorGapMs = signedAtMs - answeredAtMs;
+
+  return {
+    attestation: {
+      attestationId,
+      nonceVersion: ANSWER_NONCE_VERSION,
+      challenge,
+      providerId,
+      vectorVersion,
+      disclosed,
+      answerCommitment,
+      requestCommitment,
+      timestamp,
+      nonce,
+      nsmDocument,
+      pcrs,
+    },
+    opening: { salt, requestHash, requestUrl: url, requestMethod: method, requestHeaders },
   };
 }
 
@@ -257,7 +458,7 @@ function payloadOf(coseSign1Bytes: Buffer): SignedPayload {
 
 /**
  * The payload's `timestamp`: milliseconds since the epoch (a uint64), stamped by the hypervisor. A document
- * without a valid one is refused here, as every verifier refuses it (attestation-core nsmVerification step 4).
+ * without a valid one is refused here, as every verifier refuses it.
  */
 function signedTimestampOf(payload: SignedPayload): number {
   const raw = payload.timestamp;

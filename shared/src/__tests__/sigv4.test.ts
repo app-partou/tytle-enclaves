@@ -1,7 +1,7 @@
 /**
  * The enclave's SigV4 signer (sigv4.ts, enclave audit P1.7) against values it did not compute: AWS's own worked example
  * (IAM user guide, "Signature Version 4 example": GET ListUsers on 2015-08-30), and the AWS SDK's signer
- * (@smithy/signature-v4 5.3.8, run once on 2026-10-08 from the main repo's ai-agent-server; it also agreed with this
+ * (@smithy/signature-v4 5.3.8, run once on 2026-10-08 in a separate checkout; it also agreed with this
  * signer on 200 random KMS Decrypt requests). Nothing is mocked: the signer is a pure function.
  *
  * Labels: "red" = fails on the release before this one (it had no signer).

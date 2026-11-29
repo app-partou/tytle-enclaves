@@ -6,7 +6,7 @@
  * - Fingerprint verified at runtime
  *
  * It is its own module so a test can swap the root of trust - and only it - for a synthetic one, the way the
- * main repo's verifier tests do (a document signed by AWS cannot be minted in a test).
+ * server-side verifier's tests do (a document signed by AWS cannot be minted in a test).
  *
  * To verify this root CA independently:
  *   curl -O https://aws-nitro-enclaves.amazonaws.com/AWS_NitroEnclaves_Root-G1.zip

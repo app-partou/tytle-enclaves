@@ -12,11 +12,11 @@
  *
  * Output: N fields x 32 bytes, big-endian, fixed offsets.
  *
- * SCHEMA DUPLICATION NOTE: The schema constants below are duplicated in the main
- * repo at packages/attestation-core/src/bn254Schemas.ts. This submodule is a
- * standalone public repo (app-partou/tytle-enclaves) and cannot import from the
- * main repo. Any schema change here MUST be mirrored there.
- * Parity is enforced by: packages/attestation-core/src/__tests__/bn254SchemaParity.test.ts
+ * THE SCHEMAS ARE A PUBLISHED CONTRACT: every verifier decodes a vector with the same field list, and every vector
+ * version a provider ever signed is listed in generated/enclaveFormats.ts (generated from the verifier's definitions;
+ * a nonce-3 answer names its schema's 1-based position there). Each schema below must be its provider's newest version
+ * there, field by field: answerFormat.test.ts holds them equal, and the verifier holds its own copy to this file. A
+ * schema change is a new vector version, made in both at once.
  */
 
 import crypto from 'node:crypto';
@@ -42,8 +42,9 @@ export interface FieldDef {
 
 // Version 2 of the VIES and SICAE vectors (the 2026-10 release, audit P1.4 / P1.5): `dataHash` (the SHA-256 of the
 // upstream body the answer was read from) is appended to both, and SICAE's `transport` ('http' / 'https', from the
-// host's allowlist entry) after it. Version 1 (VIES 5 fields, SICAE 6) is what earlier releases signed; data-bridge
-// decodes a vector by its length (packages/attestation-core schemaForVector), so stored version-1 rows keep decoding.
+// host's allowlist entry) after it. Version 1 (VIES 5 fields, SICAE 6) is what earlier releases signed; a reader of a
+// nonce version 1 or 2 answer finds its vector version by its length, so stored version-1 answers keep decoding (a
+// nonce-3 answer signs its vector version).
 //
 // Version 2 of the STRIPE_PAYMENT vector (the R4 release, enclave review 2026-10-09, E-3): `livemode` (1 = the key the
 // enclave asked Stripe with is a live key, 0 = a test key) is appended. Version 1 (6 fields) is what earlier releases

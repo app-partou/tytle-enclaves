@@ -6,9 +6,12 @@
  * 2. Verify COSE_Sign1 signature + certificate chain at the signed time (establishes trusted PCR0); a debug-mode
  *    enclave (PCR0 all zeroes) fails
  * 3. Verify nonce binding (application nonce == COSE payload nonce; a payload without one fails), the nonce for
- *    the version the document says it signed, that the document's time agrees with the signed time, and that the
- *    signed time is at most a year old and at most 5 minutes ahead of this clock (the main repo verifier's bounds)
- * 4. Verify the data binding: COSE user_data == bn254Hash; with --bn254, the vector's hashes
+ *    the version the document says it signed (a version-3 one must name the service verified), that the document's
+ *    time agrees with the signed time, and that the signed time is at most a year old and at most 5 minutes ahead of
+ *    this clock (the bounds every verifier of these documents uses)
+ * 4. Verify the data binding: COSE user_data == bn254Hash (versions 1 and 2), and with --bn254 the vector's hashes;
+ *    COSE user_data == answerCommitment (version 3), and with the opening (--opening, --bn254) both commitments and the
+ *    disclosed words recomputed from it
  * 5. Fetch PCR0 + commit from public API (uses trusted PCR0 for history lookup)
  * 6. Compare PCR0 against API
  * 7. The operator binding: with --signing-cert, PCR8 must be that certificate's (the EIF was signed with it); without
@@ -25,12 +28,30 @@
 import { readFileSync, existsSync } from 'node:fs';
 import crypto from 'node:crypto';
 import type {
+  AnswerAttestationDocument,
+  AnswerOpening,
   AttestationDocument,
   CheckResult,
+  LegacyAttestationDocument,
   ServiceName,
 } from '../lib/types.js';
+import { apiKeyForService, isAnswerDocument } from '../lib/types.js';
 import { verifyCoseSignature } from '../lib/cose.js';
 import { CHALLENGE_PATTERN, verifyNonce } from '../lib/nonce.js';
+import { hexEqual } from '../lib/hex.js';
+import {
+  HEX64_PATTERN,
+  SALT_PATTERN,
+  answerCommitmentOf,
+  disclosedEntriesOf,
+  disclosedOf,
+  isEnclaveProviderId,
+  requestCommitmentOf,
+  requestHashOf,
+  schemaOfVectorVersion,
+  type DisclosedEntry,
+  type EnclaveProviderId,
+} from '../lib/answerFormat.js';
 import { fetchPcr0Info } from '../lib/pcr0Api.js';
 import {
   checkDocker,
@@ -53,6 +74,12 @@ export interface VerifyOptions {
   pcr0?: string; // manual PCR0 override
   /** A file holding the BN254 vector (base64) the data holder received: its hashes are recomputed. */
   bn254?: string;
+  /**
+   * A file holding a nonce-3 answer's opening - the answer's own field `opening`, beside `attestation` (JSON: salt, and
+   * any of vector, requestHash, requestUrl, requestMethod, requestHeaders): the answer commitment, the request
+   * commitment and the disclosed words are recomputed from it. The only source of the opening besides --bn254.
+   */
+  opening?: string;
   /** A file holding the EIF signing certificate (PEM) Tytle publishes: PCR8 must be its. */
   signingCert?: string;
 }
@@ -65,16 +92,16 @@ export const REPO_URL = 'https://github.com/app-partou/tytle-enclaves';
 
 /**
  * How far the document's own time (the enclave's, in the nonce) may be from the signed NSM time. The same bound as
- * the main repo's verifier; since the 2026-10 enclave release the enclave signs the hypervisor's time, so an honest
- * document is within a second.
+ * every verifier of these documents; since the 2026-10 enclave release the enclave signs the hypervisor's time, so an
+ * honest document is within a second.
  */
 const MAX_TIME_DRIFT_MS = 10 * 60 * 1000;
 
 /**
- * Freshness: the main repo's verifier's bounds (packages/attestation-core nsmVerification.ts, MAX_FUTURE_DRIFT_MS and
- * MAX_AGE_MS). A signed time more than 5 minutes ahead of this computer's clock, or more than a year old, fails. The
- * chain is judged at the signed time, so without an age bound a key of a since-retired AWS CA, if it ever leaked,
- * would sign backdated documents this CLI accepted forever (enclave review 2026-10-09, E2b F-9).
+ * Freshness: the bounds every verifier of these documents uses. A signed time more than 5 minutes ahead of this
+ * computer's clock, or more than a year old, fails. The chain is judged at the signed time, so without an age bound a
+ * key of a since-retired AWS CA, if it ever leaked, would sign backdated documents this CLI accepted forever (enclave
+ * review 2026-10-09, E2b F-9).
  */
 const MAX_FUTURE_DRIFT_MS = 5 * 60 * 1000;
 const MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
@@ -82,8 +109,11 @@ const MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 /** A SHA-256 in hex: a BN254 vector's, as the enclave puts it in user_data, and the responseHash. */
 const HEX64 = /^[0-9a-f]{64}$/i;
 
-/** The document's fields nothing signs (see AttestationDocument): printed as not signed, never relied on. */
+/** A version 1 or 2 document's fields nothing signs (see LegacyAttestationDocument): printed as not signed, never relied on. */
 const UNSIGNED_FIELDS = ['attestationId', 'requestHash', 'apiMethod'] as const;
+
+/** A version 3 document's field nothing signs (see AnswerAttestationDocument). */
+const UNSIGNED_ANSWER_FIELDS = ['attestationId'] as const;
 
 export async function runVerification(options: VerifyOptions): Promise<boolean> {
   const checks: CheckResult[] = [];
@@ -156,7 +186,7 @@ export async function runVerification(options: VerifyOptions): Promise<boolean> 
     for (const warning of coseResult.chainWarnings) report.warn(warning);
 
     // A debug-mode enclave's document carries all-zero PCRs, and the host can read its memory: it proves nothing,
-    // whatever PCR0 is published (the same rule as the main repo's verifier).
+    // whatever PCR0 is published (the same rule as every verifier of these documents).
     const releaseMode = /[1-9a-f]/.test(trustedPcr0);
     checks.push({
       name: 'Enclave ran in release mode (PCR0 not all zeroes)',
@@ -184,11 +214,27 @@ export async function runVerification(options: VerifyOptions): Promise<boolean> 
     });
 
     if (nonceResult.valid) {
-      report.pass(version === 2
-        ? 'Nonce matches recomputed SHA-256(responseHash|apiEndpoint|timestamp|challenge)'
-        : 'Nonce matches recomputed SHA-256(responseHash|apiEndpoint|timestamp)');
+      report.pass(version === 3
+        ? 'Nonce matches recomputed SHA-256(tytle/format.enclave-nonce/3|providerId|vectorVersion|disclosed|answerCommitment|requestCommitment|timestamp|challenge)'
+        : version === 2
+          ? 'Nonce matches recomputed SHA-256(responseHash|apiEndpoint|timestamp|challenge)'
+          : 'Nonce matches recomputed SHA-256(responseHash|apiEndpoint|timestamp)');
     } else {
       report.fail(nonceResult.error ?? `Nonce mismatch: expected ${nonceResult.expected}, got ${nonceResult.actual}`);
+    }
+
+    // A version-3 nonce names its provider: it must be the service whose pins this run compares PCR0 with, so a
+    // document of one enclave is never verified against another enclave's PCR0.
+    if (isAnswerDocument(attestation)) {
+      const want = apiKeyForService(options.service);
+      const sameProvider = attestation.providerId === want;
+      checks.push({
+        name: 'The nonce names the service verified',
+        passed: sameProvider,
+        detail: sameProvider ? undefined : `The nonce names ${quoted(attestation.providerId)}, this run verifies ${options.service} (${want})`,
+      });
+      if (sameProvider) report.pass(`The nonce names ${want}`);
+      else report.fail(`The nonce names ${attestation.providerId}, not ${want}: verify it with its own --service`);
     }
 
     // The COSE payload nonce must match the application nonce. A payload without one binds the document to nothing.
@@ -225,7 +271,7 @@ export async function runVerification(options: VerifyOptions): Promise<boolean> 
     if (timeAgrees) report.pass('Attestation time agrees with the signed NSM time');
     else report.fail('Attestation time does not agree with the signed NSM time');
 
-    // Freshness of the signed time, with the main repo verifier's bounds.
+    // Freshness of the signed time, with the bounds every verifier of these documents uses.
     const now = Date.now();
     const signedMs = coseResult.payloadTimestampMs;
     const ahead = signedMs !== null && signedMs > now + MAX_FUTURE_DRIFT_MS;
@@ -246,49 +292,11 @@ export async function runVerification(options: VerifyOptions): Promise<boolean> 
     else report.fail('The signed time is not fresh: more than a year old, ahead of this clock, or absent');
 
     // --- Step 5: Verify the data binding ---
-    // The enclave puts the SHA-256 of its BN254 vector in user_data: what the data holder received is what was signed.
     report.step(5, 'Verifying the data binding (user_data)');
-
-    if (attestation.bn254Hash !== undefined) {
-      const bound = coseResult.payloadUserData !== null && safeEqual(coseResult.payloadUserData, attestation.bn254Hash);
-      checks.push({
-        name: 'COSE user_data equals bn254Hash',
-        passed: bound,
-        detail: bound ? undefined : `user_data: ${coseResult.payloadUserData ?? 'none'}, bn254Hash: ${attestation.bn254Hash}`,
-      });
-      if (bound) report.pass('COSE user_data is the bn254Hash');
-      else report.fail('COSE user_data is NOT the bn254Hash');
-    } else if (coseResult.payloadUserData !== null) {
-      checks.push({
-        name: 'COSE user_data equals bn254Hash',
-        passed: false,
-        detail: 'The document carries user_data, but the attestation names no bn254Hash',
-      });
-      report.fail('The document carries user_data, but the attestation names no bn254Hash');
+    if (isAnswerDocument(attestation)) {
+      verifyAnswerBinding(attestation, coseResult.payloadUserData, openingPartsOf(options), checks);
     } else {
-      report.info('No user_data and no bn254Hash: this answer carries no BN254 vector');
-    }
-
-    if (options.bn254) {
-      // The vector as the data holder received it: base64. The enclave hashes its bytes into user_data
-      // (bn254Hash), and its rawBody - the base64 STRING - into responseHash (shared/src/attestor.ts).
-      const vectorB64 = readFileSync(options.bn254, 'utf-8').trim();
-      const vectorHash = crypto.createHash('sha256').update(Buffer.from(vectorB64, 'base64')).digest('hex');
-      const vectorResponseHash = crypto.createHash('sha256').update(vectorB64, 'utf-8').digest('hex');
-      const hashOk = attestation.bn254Hash !== undefined && safeEqual(vectorHash, attestation.bn254Hash);
-      const responseOk = safeEqual(vectorResponseHash, attestation.responseHash);
-      checks.push({
-        name: 'bn254Hash is SHA-256 of the vector (--bn254)',
-        passed: hashOk,
-        detail: hashOk ? undefined : `SHA-256 of the vector: ${vectorHash}, bn254Hash: ${attestation.bn254Hash ?? 'none'}`,
-      });
-      checks.push({
-        name: 'responseHash is SHA-256 of the vector as base64 (--bn254)',
-        passed: responseOk,
-        detail: responseOk ? undefined : `SHA-256 of the base64: ${vectorResponseHash}, responseHash: ${attestation.responseHash}`,
-      });
-      if (hashOk && responseOk) report.pass('The vector given with --bn254 is the one signed');
-      else report.fail('The vector given with --bn254 is NOT the one signed');
+      verifyLegacyBinding(attestation, coseResult.payloadUserData, options.bn254, checks);
     }
 
     // --- Step 6: Fetch PCR0 + commit from API ---
@@ -482,22 +490,44 @@ export async function runVerification(options: VerifyOptions): Promise<boolean> 
 
     // --- What a pass vouches for, then the final report ---
     const challenge = attestation.challenge;
-    printCoverage(
-      [
-        ['apiEndpoint', quoted(attestation.apiEndpoint)],
-        ['responseHash', quoted(attestation.responseHash)],
-        ['signed time', signedMs === null ? 'none' : `${isoTime(signedMs)} (${ageOf(signedMs, now)})`],
-        ['challenge', challenge === undefined
-          ? 'none'
-          : `${quoted(challenge)} (only the caller who chose it can tell the document answers its request)`],
-        ['PCR0', trustedPcr0 === '' ? 'none' : trustedPcr0],
-        ['user_data', coseResult.payloadUserData ?? 'none'],
-      ],
-      UNSIGNED_FIELDS.map((field) => {
-        const value = attestation[field];
-        return [field, value === undefined ? 'absent' : quoted(value)] as const;
-      }),
-    );
+    const signedTime = signedMs === null ? 'none' : `${isoTime(signedMs)} (${ageOf(signedMs, now)})`;
+    const challengeLine = challenge === undefined
+      ? 'none'
+      : `${quoted(challenge)} (only the caller who chose it can tell the document answers its request)`;
+    if (isAnswerDocument(attestation)) {
+      printCoverage(
+        [
+          ['providerId', quoted(attestation.providerId)],
+          ['vectorVersion', String(attestation.vectorVersion)],
+          ['disclosed', disclosedLine(attestation)],
+          ['answer commit', quoted(attestation.answerCommitment)],
+          ['request commit', quoted(attestation.requestCommitment)],
+          ['signed time', signedTime],
+          ['challenge', challengeLine],
+          ['PCR0', trustedPcr0 === '' ? 'none' : trustedPcr0],
+          ['user_data', coseResult.payloadUserData ?? 'none'],
+        ],
+        UNSIGNED_ANSWER_FIELDS.map((field) => {
+          const value = attestation[field];
+          return [field, value === undefined ? 'absent' : quoted(value)] as const;
+        }),
+      );
+    } else {
+      printCoverage(
+        [
+          ['apiEndpoint', quoted(attestation.apiEndpoint)],
+          ['responseHash', quoted(attestation.responseHash)],
+          ['signed time', signedTime],
+          ['challenge', challengeLine],
+          ['PCR0', trustedPcr0 === '' ? 'none' : trustedPcr0],
+          ['user_data', coseResult.payloadUserData ?? 'none'],
+        ],
+        UNSIGNED_FIELDS.map((field) => {
+          const value = attestation[field];
+          return [field, value === undefined ? 'absent' : quoted(value)] as const;
+        }),
+      );
+    }
     printReport(options.service, commit, checks);
 
     return checks.every((c) => c.passed || c.skipped !== undefined);
@@ -508,17 +538,209 @@ export async function runVerification(options: VerifyOptions): Promise<boolean> 
   }
 }
 
-/** Constant-time hex string comparison. */
-function safeEqual(a: string, b: string): boolean {
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(a, 'hex'),
-      Buffer.from(b, 'hex'),
-    );
-  } catch {
-    return false;
+/**
+ * A version 1 or 2 document's data binding: the enclave puts the SHA-256 of its BN254 vector in user_data, so what the
+ * data holder received is what was signed.
+ */
+function verifyLegacyBinding(
+  attestation: LegacyAttestationDocument,
+  userData: string | null,
+  bn254File: string | undefined,
+  checks: CheckResult[],
+): void {
+  if (attestation.bn254Hash !== undefined) {
+    const bound = userData !== null && safeEqual(userData, attestation.bn254Hash);
+    checks.push({
+      name: 'COSE user_data equals bn254Hash',
+      passed: bound,
+      detail: bound ? undefined : `user_data: ${userData ?? 'none'}, bn254Hash: ${attestation.bn254Hash}`,
+    });
+    if (bound) report.pass('COSE user_data is the bn254Hash');
+    else report.fail('COSE user_data is NOT the bn254Hash');
+  } else if (userData !== null) {
+    checks.push({
+      name: 'COSE user_data equals bn254Hash',
+      passed: false,
+      detail: 'The document carries user_data, but the attestation names no bn254Hash',
+    });
+    report.fail('The document carries user_data, but the attestation names no bn254Hash');
+  } else {
+    report.info('No user_data and no bn254Hash: this answer carries no BN254 vector');
+  }
+
+  if (bn254File) {
+    // The vector as the data holder received it: base64. The enclave hashes its bytes into user_data
+    // (bn254Hash), and its rawBody - the base64 STRING - into responseHash (shared/src/attestor.ts).
+    const vectorB64 = readFileSync(bn254File, 'utf-8').trim();
+    const vectorHash = crypto.createHash('sha256').update(Buffer.from(vectorB64, 'base64')).digest('hex');
+    const vectorResponseHash = crypto.createHash('sha256').update(vectorB64, 'utf-8').digest('hex');
+    const hashOk = attestation.bn254Hash !== undefined && safeEqual(vectorHash, attestation.bn254Hash);
+    const responseOk = safeEqual(vectorResponseHash, attestation.responseHash);
+    checks.push({
+      name: 'bn254Hash is SHA-256 of the vector (--bn254)',
+      passed: hashOk,
+      detail: hashOk ? undefined : `SHA-256 of the vector: ${vectorHash}, bn254Hash: ${attestation.bn254Hash ?? 'none'}`,
+    });
+    checks.push({
+      name: 'responseHash is SHA-256 of the vector as base64 (--bn254)',
+      passed: responseOk,
+      detail: responseOk ? undefined : `SHA-256 of the base64: ${vectorResponseHash}, responseHash: ${attestation.responseHash}`,
+    });
+    if (hashOk && responseOk) report.pass('The vector given with --bn254 is the one signed');
+    else report.fail('The vector given with --bn254 is NOT the one signed');
   }
 }
+
+/**
+ * A version 3 document's data binding: user_data is the answer commitment. Given the opening, the commitments and the
+ * disclosed words are recomputed from it: the vector and the salt give the answer commitment and the disclosed words,
+ * the salt and the request hash give the request commitment, and the request gives the request hash.
+ */
+function verifyAnswerBinding(
+  attestation: AnswerAttestationDocument,
+  userData: string | null,
+  parts: Partial<AnswerOpening>,
+  checks: CheckResult[],
+): void {
+  const bound = userData !== null && safeEqual(userData, attestation.answerCommitment);
+  checks.push({
+    name: 'COSE user_data equals answerCommitment',
+    passed: bound,
+    detail: bound ? undefined : `user_data: ${userData ?? 'none'}, answerCommitment: ${attestation.answerCommitment}`,
+  });
+  if (bound) report.pass('COSE user_data is the answerCommitment');
+  else report.fail('COSE user_data is NOT the answerCommitment');
+
+  if (parts.salt === undefined) {
+    // A vector or a request hash given without the salt opens nothing: each is a check that did not run, said in the
+    // result, never a pass by silence.
+    const unchecked: Array<[string, string]> = [];
+    if (parts.vector !== undefined) {
+      unchecked.push(['answerCommitment is Poseidon2 of the vector and the salt (opening)', 'the vector given was not checked against the answerCommitment: no salt (--opening)']);
+    }
+    if (parts.requestHash !== undefined) {
+      unchecked.push(['requestCommitment is SHA-256(salt || requestHash) (opening)', 'the requestHash given was not checked against the requestCommitment: no salt (--opening)']);
+    }
+    if (unchecked.length === 0) {
+      report.info('No opening given (--opening, --bn254): the document alone shows its disclosed outcome, and nothing that identifies the number asked');
+      return;
+    }
+    for (const [name, skipped] of unchecked) checks.push({ name, passed: false, skipped, detail: 'Not run: the opening names no salt' });
+    report.warn('The opening names no salt: no commitment can be recomputed');
+    return;
+  }
+  const opening = parts as AnswerOpening;
+  const providerId = attestation.providerId as EnclaveProviderId;
+  const recompute = (name: string, compute: () => string, signed: string, what: string): void => {
+    let value: string;
+    try {
+      value = compute();
+    } catch (err: unknown) {
+      checks.push({ name, passed: false, detail: err instanceof Error ? err.message : String(err) });
+      report.fail(`${what}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const ok = value === signed;
+    checks.push({ name, passed: ok, detail: ok ? undefined : `recomputed: ${value || '(none)'}, signed: ${signed || '(none)'}` });
+    if (ok) report.pass(what);
+    else report.fail(`${what}: NOT the signed value`);
+  };
+
+  if (opening.vector !== undefined) {
+    const vector = Buffer.from(opening.vector, 'base64');
+    recompute('answerCommitment is Poseidon2 of the vector and the salt (opening)',
+      () => answerCommitmentOf({ providerId, vectorVersion: attestation.vectorVersion, vector, salt: opening.salt }),
+      attestation.answerCommitment, 'The vector and the salt give the answerCommitment');
+    recompute('disclosed is the vector\'s disclosed words (opening)',
+      () => disclosedOf(providerId, attestation.vectorVersion, vector),
+      attestation.disclosed, 'The vector gives the disclosed words');
+  } else {
+    report.info('The opening names no vector (--bn254 or its "vector"): the answerCommitment is not recomputed');
+  }
+  if (opening.requestHash !== undefined) {
+    const requestHash = opening.requestHash;
+    recompute('requestCommitment is SHA-256(salt || requestHash) (opening)',
+      () => requestCommitmentOf(opening.salt, requestHash),
+      attestation.requestCommitment, 'The salt and the request hash give the requestCommitment');
+    const { requestUrl, requestMethod, requestHeaders } = opening;
+    if (requestUrl !== undefined && requestMethod !== undefined && requestHeaders !== undefined) {
+      recompute('requestHash is SHA-256 of the request (opening)',
+        () => requestHashOf(requestUrl, requestMethod, requestHeaders),
+        requestHash, `The request gives the request hash (${requestMethod} ${requestUrl})`);
+    }
+  } else {
+    report.info('The opening names no requestHash: the requestCommitment is not recomputed');
+  }
+}
+
+/**
+ * A nonce-3 document's opening, as far as it is given: the --opening file (the answer's own field `opening`), and the
+ * vector from --bn254 when the opening names none. Never a part of the document: it carries none (readAnswerAttestation
+ * refuses one that does; security review E1).
+ */
+function openingPartsOf(options: VerifyOptions): Partial<AnswerOpening> {
+  const opening: Partial<AnswerOpening> = options.opening ? openingFileOf(options.opening) : {};
+  if (opening.vector === undefined && options.bn254) opening.vector = readFileSync(options.bn254, 'utf-8').trim();
+  return opening;
+}
+
+/** The --opening file, its parts checked for their shape. THROWS for a file that is not one. */
+function openingFileOf(file: string): Partial<AnswerOpening> {
+  if (!existsSync(file)) throw new Error(`--opening file not found: ${file}`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf-8'));
+  } catch {
+    throw new Error('--opening is not valid JSON');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('--opening must be a JSON object');
+  const o = parsed as Record<string, unknown>;
+  assertOpeningShape(o, '--opening');
+  if (o.vector !== undefined && typeof o.vector !== 'string') throw new Error('--opening field vector must be base64 text');
+  return o as Partial<AnswerOpening>;
+}
+
+/** The opening's parts, when present, are of their shape (`where` names the source in the error). */
+function assertOpeningShape(o: Record<string, unknown>, where: string): void {
+  if (o.salt !== undefined && (typeof o.salt !== 'string' || !SALT_PATTERN.test(o.salt))) {
+    throw new Error(`${where} field salt must be 62 lowercase hex characters (31 bytes)`);
+  }
+  if (o.requestHash !== undefined && (typeof o.requestHash !== 'string' || !HEX64_PATTERN.test(o.requestHash))) {
+    throw new Error(`${where} field requestHash must be 64 lowercase hex characters`);
+  }
+  for (const field of ['requestUrl', 'requestMethod'] as const) {
+    if (o[field] !== undefined && typeof o[field] !== 'string') throw new Error(`${where} field ${field} must be text`);
+  }
+  const headers = o.requestHeaders;
+  if (headers !== undefined && (typeof headers !== 'object' || headers === null || Array.isArray(headers)
+    || !Object.values(headers).every((v) => typeof v === 'string'))) {
+    throw new Error(`${where} field requestHeaders must be an object of text values`);
+  }
+}
+
+/** The disclosed words as their fields' values: a short string as its text, a number as itself. */
+function disclosedLine(attestation: AnswerAttestationDocument): string {
+  let entries: DisclosedEntry[];
+  try {
+    entries = disclosedEntriesOf(attestation.providerId as EnclaveProviderId, attestation.vectorVersion, attestation.disclosed);
+  } catch {
+    return quoted(attestation.disclosed);
+  }
+  if (entries.length === 0) return 'none';
+  return entries.map((e) => `${e.name}=${valueOf(e)}`).join(', ');
+}
+
+function valueOf(entry: DisclosedEntry): string {
+  if (entry.encoding === 'shortString') {
+    if (entry.word === 0n) return 'none';
+    const hex = entry.word.toString(16);
+    return quoted(Buffer.from(hex.length % 2 ? `0${hex}` : hex, 'hex').toString('utf8'));
+  }
+  return entry.word.toString();
+}
+
+/** Constant-time hex comparison at the exact length of both values (lib/hex.ts; security review E5). */
+const safeEqual = hexEqual;
 
 function readAttestation(filePath: string): AttestationDocument {
   let raw: string;
@@ -546,6 +768,8 @@ function readAttestation(filePath: string): AttestationDocument {
   }
 
   const doc = parsed as Record<string, unknown>;
+
+  if (doc.nonceVersion === 3) return readAnswerAttestation(doc);
 
   // The fields the checks need: each one is signed itself or bound by the nonce. Nothing signs attestationId,
   // requestHash or apiMethod, so none is required (E2b F-8).
@@ -618,11 +842,77 @@ function readAttestation(filePath: string): AttestationDocument {
     throw new Error('Attestation field bn254Hash must be 64 hex characters');
   }
   if (doc.nonceVersion !== undefined && doc.nonceVersion !== 1 && doc.nonceVersion !== 2) {
-    throw new Error('Attestation field nonceVersion must be 1 or 2');
+    throw new Error('Attestation field nonceVersion must be 1, 2 or 3');
   }
   if (doc.challenge !== undefined && (typeof doc.challenge !== 'string' || !CHALLENGE_PATTERN.test(doc.challenge))) {
     throw new Error('Attestation field challenge must be 64 lowercase hex characters');
   }
 
   return doc as unknown as AttestationDocument;
+}
+
+/**
+ * A nonce-3 document: the NSM fields, and the public parts its nonce is computed from, each of its shape. No endpoint
+ * and no response hash: a version-3 document signs neither. No part of the opening either: the enclave's answer carries
+ * it in its own field `opening`, beside `attestation` (security review E1), so a document that names one is refused and
+ * the opening is read only from --opening.
+ */
+function readAnswerAttestation(doc: Record<string, unknown>): AnswerAttestationDocument {
+  checkNsmFields(doc);
+  if (typeof doc.providerId !== 'string' || !isEnclaveProviderId(doc.providerId)) {
+    throw new Error('Attestation field providerId must name an enclave provider (vies, sicae, stripe_payment, monerium_payment)');
+  }
+  const vectorVersion = doc.vectorVersion;
+  if (typeof vectorVersion !== 'number' || !Number.isSafeInteger(vectorVersion) || vectorVersion < 1) {
+    throw new Error('Attestation field vectorVersion must be a whole number from 1');
+  }
+  schemaOfVectorVersion(doc.providerId, vectorVersion);
+  if (typeof doc.disclosed !== 'string') throw new Error('Attestation field disclosed must be text');
+  for (const field of ['answerCommitment', 'requestCommitment'] as const) {
+    if (typeof doc[field] !== 'string' || !HEX64_PATTERN.test(doc[field] as string)) {
+      throw new Error(`Attestation field ${field} must be 64 lowercase hex characters`);
+    }
+  }
+  if (typeof doc.challenge !== 'string' || !CHALLENGE_PATTERN.test(doc.challenge)) {
+    throw new Error('Attestation field challenge must be 64 lowercase hex characters (a version-3 document always has one)');
+  }
+  if (doc.attestationId !== undefined && typeof doc.attestationId !== 'string') {
+    throw new Error('Attestation field attestationId must be a string when present (it is not signed)');
+  }
+  // An opening field that is null is not given: a server that keeps no opening sends its full view with requestHash
+  // null. Any other value is the opening's, which is never part of the document.
+  const read: Record<string, unknown> = { ...doc };
+  for (const field of OPENING_FIELDS) {
+    if (read[field] === null) {
+      delete read[field];
+    } else if (read[field] !== undefined) {
+      throw new Error(
+        `Attestation field ${field} belongs to the opening, not to a version-3 document: the answer carries the opening in its own field \`opening\`, beside \`attestation\` (give it with --opening)`,
+      );
+    }
+  }
+  return read as unknown as AnswerAttestationDocument;
+}
+
+/** The fields of a nonce-3 answer's opening (none is signed: each proves itself by recomputing a commitment). */
+const OPENING_FIELDS = ['salt', 'requestHash', 'requestUrl', 'requestMethod', 'requestHeaders'] as const;
+
+/** The fields every document has: the NSM document, the nonce, the time and PCR0, each of its shape. */
+function checkNsmFields(doc: Record<string, unknown>): void {
+  for (const field of ['nsmDocument', 'nonce'] as const) {
+    if (typeof doc[field] !== 'string' || doc[field] === '') {
+      throw new Error(`Attestation document missing or invalid field: ${field} (expected non-empty string)`);
+    }
+  }
+  if (typeof doc.timestamp !== 'number' || doc.timestamp <= 0) {
+    throw new Error('Attestation document missing or invalid field: timestamp (expected positive number)');
+  }
+  const pcrs = doc.pcrs as Record<string, unknown> | undefined;
+  if (!pcrs || typeof pcrs !== 'object' || typeof pcrs.pcr0 !== 'string' || pcrs.pcr0 === '') {
+    throw new Error('Attestation document missing or invalid field: pcrs.pcr0');
+  }
+  const decodedLength = Math.floor(((doc.nsmDocument as string).length * 3) / 4);
+  if (decodedLength < 100) throw new Error('Attestation field nsmDocument is too short to be a valid COSE_Sign1 document');
+  if (decodedLength > 1_048_576) throw new Error('Attestation field nsmDocument exceeds 1MB — likely not a valid attestation');
+  if (!/^[0-9a-f]+$/i.test(doc.nonce as string)) throw new Error('Attestation field nonce is not a valid hex string');
 }

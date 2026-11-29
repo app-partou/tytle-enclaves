@@ -36,3 +36,20 @@ export function stripSensitiveHeaders(
   }
   return result;
 }
+
+/**
+ * The host of a url or of an endpoint (host, path and query, no scheme), for a log line: never its path or query, which
+ * can hold the number asked (an HMRC or SICAE lookup carries a VAT number, a NIF or a NIPC there; security review E4).
+ * Userinfo is never part of a host. '(no host)' for a value with none.
+ */
+export function logHostOf(target: string): string {
+  for (const candidate of [target, `https://${target}`]) {
+    try {
+      const host = new URL(candidate).host;
+      if (host) return host;
+    } catch {
+      // not a url in this form: try the next
+    }
+  }
+  return '(no host)';
+}

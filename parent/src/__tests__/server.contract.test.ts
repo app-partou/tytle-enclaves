@@ -71,7 +71,7 @@ async function enclaveConnection(answer: unknown) {
 const ID = '0b4c6a2e-5d1f-4e8a-9c3b-7f2d1e0a9b8c';
 const ANSWER = { success: true, status: 200, headers: { 'content-type': 'text/xml' }, rawBody: 'b64' };
 
-/** A request in the shape data-bridge sends (attestedFetchService.ts executeViaEnclave). */
+/** A request in the shape the parent's caller sends. */
 function request(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: ID,
@@ -370,12 +370,14 @@ describe('GET /health', () => {
     unitFiles = UNIT_FILES as string[] | Error,
     drift = { 16: 0, 17: 0, 18: 0 } as Record<number, number | null>,
     silent = [] as number[],
+    nonce3 = {} as Record<number, Record<string, string>>,
   } = {}) {
     io.execSync.mockReturnValue(JSON.stringify(running));
     io.vsockConnectAsync.mockImplementation(async (cid: number) => {
       if (silent.includes(cid)) throw new Error('connection refused');
       const off = drift[cid];
-      const reply = bytesStream(await frame(off === null || off === undefined ? { type: 'pong' } : { type: 'pong', timestamp: Date.now() + off }));
+      const pong = off === null || off === undefined ? { type: 'pong' } : { type: 'pong', timestamp: Date.now() + off };
+      const reply = bytesStream(await frame({ ...pong, ...(nonce3[cid] ?? {}) }));
       return { readWithin: (size: number, timeoutMs: number) => reply.readWithin(size, timeoutMs), writeWithin: (data: Buffer) => data.length, close: () => {} };
     });
     if (unitFiles instanceof Error) io.readdir.mockRejectedValue(unitFiles);
@@ -424,6 +426,21 @@ describe('GET /health', () => {
     expect((body.enclaves as Array<Record<string, unknown>>)[1]).toMatchObject(
       { cid: 17, state: 'RUNNING', connectivity: 'unresponsive', healthy: false },
     );
+  });
+
+  it('🔴 each enclave reports whether it can sign nonce 3; the state does not decide healthy (one whose self-check fails serves nonce 1 and 2, and its prompt pong is healthy), and an old image is unknown', async () => {
+    await host({ nonce3: { 16: { nonce3: 'ready' }, 17: { nonce3: 'unavailable', nonce3Reason: 'all_zero' } } });
+    const { status, body } = await health();
+    expect(status).toBe(200);
+    expect(body.healthy).toBe(true);
+    expect(body.enclaves).toMatchObject([
+      { cid: 16, healthy: true, nonce3: 'ready' },
+      { cid: 17, healthy: true, nonce3: 'unavailable', nonce3Reason: 'all_zero' },
+      { cid: 18, healthy: true, nonce3: 'unknown' },
+    ]);
+    // Not pinged (not RUNNING): unknown
+    await host({ running: ALL_RUNNING.slice(0, 2) });
+    expect(((await health()).body.enclaves as Array<Record<string, unknown>>)[2]).toMatchObject({ cid: 18, nonce3: 'unknown' });
   });
 
   it('each enclave reports its clock\'s drift from this host, from its pong; null when it was not pinged or did not say (red)', async () => {
@@ -670,7 +687,7 @@ describe('the host role\'s credentials go only to an enclave that opens sealed s
 
   /**
    * The parent with the real reader over a fake IMDS and a fake STS: the host role's credentials from IMDSv2 ask STS for
-   * a session of the narrow role (KMS_ALARM_PLAN.md part 4). The reader is loaded here, not at the top: on the release
+   * a session of the narrow role (SECURITY.md, "Sealed Secrets"). The reader is loaded here, not at the top: on the release
    * before this one the module does not exist, and only the tests that use it may fail for it.
    */
   async function withImds(failing = false) {

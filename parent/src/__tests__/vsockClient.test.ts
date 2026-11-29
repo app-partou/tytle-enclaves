@@ -86,33 +86,50 @@ describe('pingEnclave: whether the enclave answers, and how far its clock is fro
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     // Sent at 9 000 000, answered after two reads of 200 ms: the middle of the round trip is 9 000 200.
     vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'pong', timestamp: 9_090_200 }), 65536, () => { now += 200; }));
-    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: 90_000 });
+    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: 90_000, nonce3: 'unknown' });
   });
 
   it('an enclave clock behind this host is a negative drift (red)', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(9_000_000);
     vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'pong', timestamp: 8_955_000 }), 65536));
-    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: -45_000 });
+    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: -45_000, nonce3: 'unknown' });
   });
 
   it('a pong without a clock is responsive, its drift unknown (red)', async () => {
     vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'pong' }), 65536));
-    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: null });
+    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: null, nonce3: 'unknown' });
     vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'pong', timestamp: 'noon' }), 65536));
-    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: null });
+    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: null, nonce3: 'unknown' });
   });
 
   it('a pong trickled past the 2 s budget is unresponsive (red)', async () => {
     let now = 9_000_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'pong', timestamp: 1 }), 1, () => { now += 1_000; }));
-    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: false, clockDriftMs: null });
+    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: false, clockDriftMs: null, nonce3: 'unknown' });
+  });
+
+  it('🔴 the ping asks for the nonce-3 state, and the pong\'s answer is read: ready, unavailable (with its reason), or unknown', async () => {
+    const ready = enclaveAnswering(frame({ type: 'pong', timestamp: 1, nonce3: 'ready' }), 65536);
+    vsockConnectAsync.mockResolvedValue(ready);
+    await expect(pingEnclave(16, 5000)).resolves.toMatchObject({ responsive: true, nonce3: 'ready' });
+    // The ask: a field an enclave of an older release ignores (it reads only `type`), and answers its plain pong
+    const asked = Buffer.concat(ready.written);
+    expect(JSON.parse(asked.subarray(4).toString('utf-8'))).toEqual({ type: 'ping', nonce3Readiness: true });
+    vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'pong', timestamp: 1, nonce3: 'unavailable', nonce3Reason: 'short' }), 65536));
+    await expect(pingEnclave(16, 5000)).resolves.toMatchObject({ responsive: true, nonce3: 'unavailable', nonce3Reason: 'short' });
+    // An old image's pong names no state: unknown, and still responsive
+    vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'pong', timestamp: 1 }), 65536));
+    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: true, clockDriftMs: expect.any(Number), nonce3: 'unknown' });
+    // Anything else in the field is no state
+    vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'pong', timestamp: 1, nonce3: 'yes' }), 65536));
+    await expect(pingEnclave(16, 5000)).resolves.toMatchObject({ nonce3: 'unknown' });
   });
 
   it('an answer that is not a pong, or no connection, is unresponsive (red)', async () => {
     vsockConnectAsync.mockResolvedValue(enclaveAnswering(frame({ type: 'busy', timestamp: 1 }), 65536));
-    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: false, clockDriftMs: null });
+    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: false, clockDriftMs: null, nonce3: 'unknown' });
     vsockConnectAsync.mockRejectedValue(new Error('connection refused'));
-    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: false, clockDriftMs: null });
+    await expect(pingEnclave(16, 5000)).resolves.toEqual({ responsive: false, clockDriftMs: null, nonce3: 'unknown' });
   });
 });

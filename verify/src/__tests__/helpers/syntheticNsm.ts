@@ -1,9 +1,9 @@
 /**
  * AWS-shaped NSM attestation documents for the CLI tests.
  *
- * A port of the Tytle main repository's packages/attestation-core/src/__tests__/helpers/syntheticNsm.ts over the
- * same committed chains (../fixtures/synthetic-chain, made once by generate.sh), so the CLI and the server-side
- * verifier are tested on documents of one shape: an untagged COSE_Sign1 [protected {1: -35}, {}, payload,
+ * The same document shape as the server-side verifier's own tests, over the same committed chains
+ * (../fixtures/synthetic-chain, made once by generate.sh), so the CLI and that verifier are tested on documents of one
+ * shape: an untagged COSE_Sign1 [protected {1: -35}, {}, payload,
  * signature], a payload map with TEXT keys (module_id, digest, timestamp, pcrs, certificate, cabundle, public_key,
  * user_data, nonce), PCRs as 48-byte digests, the cabundle root first, signed ES384 in IEEE P1363 form over
  * ['Signature1', protected, h'', payload]. It returns the attestation JSON the CLI reads (the `document` of
@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cbor from 'cbor';
-import type { AttestationDocument } from '../../lib/types.js';
+import type { AnswerAttestationDocument, LegacyAttestationDocument } from '../../lib/types.js';
 
 const CHAIN_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'synthetic-chain');
 
@@ -86,14 +86,13 @@ export interface DocOptions {
 
 export interface SyntheticAttestation {
   /** The attestation JSON the CLI reads: the public route's `document`, as an employee gets it. */
-  document: AttestationDocument;
+  document: LegacyAttestationDocument;
   /** The BN254 vector as the data holder receives it: base64, the --bn254 file's content. */
   bn254Base64: string;
 }
 
 /** One AWS-shaped document and the attestation JSON the public route serves for it. */
 export function buildDoc(o: DocOptions = {}): SyntheticAttestation {
-  const chain = o.chain ?? CHAINS.main();
   const timestamp = o.timestampSec ?? SIGNED_AT_SEC;
   const apiEndpoint = o.apiEndpoint ?? 'ec.europa.eu/taxation_customs/vies/services/checkVatService';
   const bn254Bytes = o.bn254Bytes ?? crypto.randomBytes(160);           // the VIES vector: 5 field elements
@@ -103,7 +102,75 @@ export function buildDoc(o: DocOptions = {}): SyntheticAttestation {
   const responseHash = crypto.createHash('sha256').update(bn254Bytes.toString('base64')).digest('hex');
   const preimage = `${responseHash}|${apiEndpoint}|${timestamp}` + (o.challenge === undefined ? '' : `|${o.challenge}`);
   const nonce = crypto.createHash('sha256').update(preimage).digest();
+  const { nsmDocument, pcr0 } = signedDocument(o, timestamp, nonce, o.userData === undefined ? bn254Hash : o.userData);
 
+  return {
+    document: {
+      attestationId: 'enc-synthetic',
+      responseHash,
+      requestHash: crypto.createHash('sha256').update('request').digest('hex'),
+      apiEndpoint,
+      apiMethod: 'POST',
+      timestamp,
+      nsmDocument,
+      pcrs: { pcr0, pcr1: '', pcr2: '' },
+      nonce: nonce.toString('hex'),
+      bn254Hash: bn254Hash.toString('hex'),
+      ...(o.challenge === undefined ? {} : { nonceVersion: 2 as const, challenge: o.challenge }),
+    },
+    bn254Base64: bn254Bytes.toString('base64'),
+  };
+}
+
+/** The public parts and the opening of a nonce-3 answer, as a golden vector gives them. */
+export interface AnswerParts {
+  providerId: string;
+  vectorVersion: number;
+  disclosed: string;
+  answerCommitment: string;
+  requestCommitment: string;
+  nonce: string;
+  timestamp: number;
+  challenge: string;
+  opening: { salt: string; vector: string; requestHash: string; requestUrl: string; requestMethod: string; requestHeaders: Record<string, string> };
+}
+
+export interface SyntheticAnswer {
+  /** The attestation JSON the CLI reads: the public parts and the NSM fields, no opening. */
+  document: AnswerAttestationDocument;
+  /** The opening as its holder gives it (the --opening file's content). */
+  opening: AnswerParts['opening'];
+}
+
+/**
+ * One AWS-shaped nonce-3 document over `parts`: its nonce and its user_data (the answer commitment) are the parts'
+ * own, so the document is exactly as genuine as the parts are. `o` knobs the NSM side as for buildDoc.
+ */
+export function buildAnswerDoc(parts: AnswerParts, o: DocOptions = {}): SyntheticAnswer {
+  const { nsmDocument, pcr0 } = signedDocument(o, parts.timestamp, Buffer.from(parts.nonce, 'hex'),
+    o.userData === undefined ? Buffer.from(parts.answerCommitment, 'hex') : o.userData);
+  return {
+    document: {
+      attestationId: 'enc-synthetic',
+      nonceVersion: 3,
+      providerId: parts.providerId,
+      vectorVersion: parts.vectorVersion,
+      disclosed: parts.disclosed,
+      answerCommitment: parts.answerCommitment,
+      requestCommitment: parts.requestCommitment,
+      timestamp: parts.timestamp,
+      challenge: parts.challenge,
+      nonce: parts.nonce,
+      nsmDocument,
+      pcrs: { pcr0, pcr1: '', pcr2: '' },
+    },
+    opening: parts.opening,
+  };
+}
+
+/** The COSE_Sign1 document over `nonce` and `userData`, signed by the chain's leaf, and its PCR0 in hex. */
+function signedDocument(o: DocOptions, timestamp: number, nonce: Buffer, userData: Buffer | null): { nsmDocument: string; pcr0: string } {
+  const chain = o.chain ?? CHAINS.main();
   const pcrs = new Map<number, Buffer>();
   for (let i = 0; i < 16; i++) {
     pcrs.set(i, i === 0 && o.pcr0 ? o.pcr0 : i < 3 ? crypto.randomBytes(48) : Buffer.alloc(48));
@@ -118,7 +185,7 @@ export function buildDoc(o: DocOptions = {}): SyntheticAttestation {
     ['certificate', chain.leafDer],
     ['cabundle', chain.cabundle],
     ['public_key', null],
-    ['user_data', o.userData === undefined ? bn254Hash : o.userData],
+    ['user_data', userData],
     ['nonce', nonce],
   ]);
   if (o.payloadTimestampMs === null) payload.delete('timestamp');
@@ -132,21 +199,5 @@ export function buildDoc(o: DocOptions = {}): SyntheticAttestation {
     { key: o.signWith ?? chain.leafKey, dsaEncoding: 'ieee-p1363' },
   );
   const nsmDocument = cbor.encodeOne([protectedBytes, new Map(), payloadBytes, signature]).toString('base64');
-
-  return {
-    document: {
-      attestationId: 'enc-synthetic',
-      responseHash,
-      requestHash: crypto.createHash('sha256').update('request').digest('hex'),
-      apiEndpoint,
-      apiMethod: 'POST',
-      timestamp,
-      nsmDocument,
-      pcrs: { pcr0: pcrs.get(0)!.toString('hex'), pcr1: '', pcr2: '' },
-      nonce: nonce.toString('hex'),
-      bn254Hash: bn254Hash.toString('hex'),
-      ...(o.challenge === undefined ? {} : { nonceVersion: 2 as const, challenge: o.challenge }),
-    },
-    bn254Base64: bn254Bytes.toString('base64'),
-  };
+  return { nsmDocument, pcr0: pcrs.get(0)!.toString('hex') };
 }

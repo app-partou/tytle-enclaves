@@ -55,7 +55,9 @@ const io = vi.hoisted(() => ({
   /** The upstream peer of the next fetch, from the socket timeout the fetch asked for */
   upstream: null as null | ((socketTimeoutSecs: number) => unknown),
 }));
-vi.mock('@tytle-enclaves/native', () => ({
+vi.mock('@tytle-enclaves/native', async () => ({
+  // The NSM device: the boot self-check asks its GetRandom (helpers/fakeNsm.ts answers random bytes)
+  nsmRequest: (await import('./helpers/fakeNsm.js')).createFakeNsm().nsmRequest,
   VsockListener: {
     bind: () => ({
       acceptAsync: () => (io.accepts.shift() ?? (() => new Promise(() => {})))(),

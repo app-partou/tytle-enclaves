@@ -192,7 +192,8 @@ describe('a page that is not one of SICAE\'s answers is an error, never signed (
 
   it('a results row for another NIPC is never signed under the asked one', async () => {
     scriptSicae(html(FOUND));
-    await expectError('513032525', /SICAE page unreadable: the results row is for another NIPC \(503504564\)/);
+    // The message is logged and answered: it names neither number (security review E4)
+    await expectError('513032525', /^SICAE page unreadable: the results row is for another NIPC$/);
   });
 
   it('a grid row with another message than SICAE\'s "no data" words', async () => {
@@ -248,6 +249,32 @@ describe('the NIF itself is checked before anything is fetched (enclave review 2
     expect(res).toMatchObject({ success: false, status: 400 });
     expect(res.error).toContain(error);
     expect(fakeIo.requests(PORT)).toHaveLength(0);
+  });
+});
+
+describe('a refused NIF is never named in the error, which is logged and answered (security review E4)', () => {
+  /** Every line the enclave wrote to its log while answering. */
+  const logged = () => [process.stdout.write, process.stderr.write]
+    .flatMap((w) => (w as unknown as { mock: { calls: unknown[][] } }).mock.calls.map(([line]) => String(line)));
+
+  it.each([
+    ['5 digits', '12345', 'Invalid request: Invalid NIF: must be exactly 9 digits'],
+    ['a letter', '12345678A', 'Invalid request: Invalid NIF: must be exactly 9 digits'],
+    ['a wrong check digit', '123456788', 'Invalid request: Invalid NIF: fails its check digit'],
+  ])('🔴 %s: the answer and the log say why, with no digit of it', async (_label, nif, error) => {
+    const res = await lookup(nif);
+    expect(res).toMatchObject({ success: false, status: 400, error });
+    for (const line of [res.error, ...logged()]) expect(line).not.toContain(nif.slice(0, 5));
+  });
+
+  it('🔴 a results row for another NIPC: neither number in the answer or the log', async () => {
+    scriptSicae(html(FOUND));
+    const res = await lookup('513032525');
+    expect(res.error).toBe('SICAE page unreadable: the results row is for another NIPC');
+    for (const line of [res.error, ...logged()]) {
+      expect(line).not.toContain('513032525');
+      expect(line).not.toContain('503504564');
+    }
   });
 });
 

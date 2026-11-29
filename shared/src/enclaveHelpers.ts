@@ -2,13 +2,14 @@
  * Shared helpers for enclave handlers.
  *
  * DRY utilities for error responses and BN254 encode + attest pattern
- * that all three handlers (VIES, SICAE, Stripe) use identically.
+ * that every handler (VIES, SICAE, Stripe, Monerium) uses identically.
  */
 
 import { encodeFieldElements, hashFieldElements } from './bn254Codec.js';
-import { attest } from './attestor.js';
+import { attest, attestAnswer } from './attestor.js';
 import type { FieldDef } from './bn254Codec.js';
-import type { AttestationDocument } from './attestor.js';
+import type { AnswerAttestationDocument, AnswerOpening, AttestationDocument } from './attestor.js';
+import type { EnclaveProviderId } from './answerFormat.js';
 import type { EnclaveResponse } from './types.js';
 
 // =============================================================================
@@ -78,4 +79,41 @@ export async function encodeBn254AndAttest(
     bn254Hash,
     attestation: { ...attestation, bn254Hash },
   };
+}
+
+export interface Bn254AnswerResult {
+  /** Base64-encoded BN254 field elements (also serves as rawBody) */
+  rawBody: string;
+  /** The nonce-3 attestation: user_data is the answer commitment, no plain hash of the vector, none of the opening */
+  attestation: AnswerAttestationDocument;
+  /** The opening (the salt, the request hash, the request): the answer's own field beside the attestation */
+  opening: AnswerOpening;
+}
+
+/**
+ * Encode values as BN254 field elements and create a nonce-3 attestation over them (attestAnswer): the answer
+ * commitment, not a hash of the vector, is the NSM user_data, and the request travels as the caller's opening, apart
+ * from the attestation.
+ */
+export async function encodeBn254AndAttestAnswer(
+  schema: FieldDef[],
+  values: Record<string, string | number | bigint | null>,
+  attestArgs: {
+    method: string;
+    url: string;
+    requestHeaders: Record<string, string>;
+    /** The caller's challenge: a nonce-3 answer always answers one. */
+    challenge: string;
+    providerId: EnclaveProviderId;
+    vectorVersion: number;
+  },
+): Promise<Bn254AnswerResult> {
+  const encodedBytes = encodeFieldElements(schema, values);
+  const { attestation, opening } = await attestAnswer(attestArgs.url, attestArgs.method, attestArgs.requestHeaders, {
+    providerId: attestArgs.providerId,
+    vectorVersion: attestArgs.vectorVersion,
+    vector: encodedBytes,
+    challenge: attestArgs.challenge,
+  });
+  return { rawBody: encodedBytes.toString('base64'), attestation, opening };
 }

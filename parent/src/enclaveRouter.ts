@@ -47,9 +47,9 @@ const ROUTES: EnclaveRoute[] = [
 ];
 
 // monerium-payment (CID 19) is routed only when the host's parent unit names
-// MONERIUM_PAYMENT_CID. The main repo's service registry
-// (infra/lib/enclaveServices.ts) sets it on exactly the hosts that launch the
-// enclave, so /health never waits for an enclave the host does not run.
+// MONERIUM_PAYMENT_CID. The host's provisioning sets it on exactly the hosts
+// that launch the enclave, so /health never waits for an enclave the host does
+// not run.
 if (process.env.MONERIUM_PAYMENT_CID) {
   ROUTES.push({
     cid: parseInt(process.env.MONERIUM_PAYMENT_CID, 10),

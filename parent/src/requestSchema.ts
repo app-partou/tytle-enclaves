@@ -2,10 +2,9 @@
  * What POST /attest/fetch accepts (enclave audit r4_fragilities #8, P2.5).
  *
  * The parent is outside the enclaves' trust boundary: each enclave checks what it is asked on its own. This check is
- * the parent's: a caller's values reach its logs and its router only in the shape data-bridge sends them
- * (data-bridge/src/attestation/attestedFetchService.ts, executeViaEnclave). Before it, the fields were untyped and
- * `id`, `method` and `url` went into console.log raw - an id with a newline wrote a forged journald line - and a
- * 10 MB body was read in full.
+ * the parent's: a caller's values reach its logs and its router only in the shape its caller sends them. Before it,
+ * the fields were untyped and `id`, `method` and `url` went into console.log raw - an id with a newline wrote a forged
+ * journald line - and a 10 MB body was read in full.
  *
  * Unknown fields are dropped, never forwarded, and never a refusal: a newer caller can add one before the parent
  * knows it.
@@ -16,14 +15,14 @@ import type { EnclaveRequest } from './types.js';
 /** The largest JSON body the parent reads: the largest real one is a Stripe or Monerium parameter object. */
 export const MAX_REQUEST_BODY = '64kb';
 
-/** The methods data-bridge sends. Each enclave picks its own upstream method. */
+/** The methods the caller sends. Each enclave picks its own upstream method. */
 export const METHODS: readonly string[] = ['GET', 'POST'];
 const METHOD_SET: ReadonlySet<string> = new Set(METHODS);
 
 /** SICAE is fetched over plain HTTP (its vector's transport tag says so); every other upstream over HTTPS. */
 const URL_PROTOCOLS: ReadonlySet<string> = new Set(['https:', 'http:']);
 
-/** data-bridge's request id: crypto.randomUUID(). */
+/** The caller's request id: crypto.randomUUID(). */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A space or a control character: never in a URL as sent (they are percent-encoded), and a newline forges a log line. */
@@ -69,7 +68,7 @@ function headersOf(headers: unknown): Record<string, string> | string {
 /** Check the JSON body of POST /attest/fetch. */
 export function parseFetchRequest(body: unknown): ParsedFetchRequest {
   if (!isPlainObject(body)) return { ok: false, error: 'the request must be a JSON object' };
-  const { id, url, method, headers, body: payload, challenge } = body;
+  const { id, url, method, headers, body: payload, challenge, nonceVersion } = body;
 
   if (id !== undefined && (typeof id !== 'string' || !UUID_RE.test(id))) {
     return { ok: false, error: 'id must be a UUID' };
@@ -89,6 +88,11 @@ export function parseFetchRequest(body: unknown): ParsedFetchRequest {
   if (challenge !== undefined && typeof challenge !== 'string') {
     return { ok: false, error: 'challenge must be a string' };
   }
+  // The nonce version the caller asks for goes to the enclave untouched too: the enclave decides which it signs (absent
+  // or 3) and refuses the rest. A parent that dropped it would make every enclave answer version 2.
+  if (nonceVersion !== undefined && !Number.isSafeInteger(nonceVersion)) {
+    return { ok: false, error: 'nonceVersion must be an integer' };
+  }
 
   return {
     ok: true,
@@ -99,6 +103,7 @@ export function parseFetchRequest(body: unknown): ParsedFetchRequest {
       headers: forwardedHeaders,
       ...(payload === undefined ? {} : { body: payload }),
       ...(challenge === undefined ? {} : { challenge }),
+      ...(nonceVersion === undefined ? {} : { nonceVersion: nonceVersion as number }),
     },
   };
 }

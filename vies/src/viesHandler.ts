@@ -101,9 +101,9 @@ function parseCheckVatSoapResponse(xml: string, countryCode: string, vatNumber: 
   if (echoedCountry === undefined || echoedNumber === undefined) {
     throw new Error('VIES response does not say which number it checked');
   }
-  if (echoedCountry !== countryCode || echoedNumber !== vatNumber) {
-    throw new Error(`VIES answered for ${echoedCountry}${echoedNumber}, not for ${countryCode}${vatNumber}`);
-  }
+  // The message names neither number: it is logged and answered (security review E4)
+  if (echoedCountry !== countryCode) throw new Error('VIES answered for another country than the one asked');
+  if (echoedNumber !== vatNumber) throw new Error('VIES answered for another number than the one asked');
   // VIES's answer is <valid>true</valid> or <valid>false</valid>. A reply without it - a WAF page, a cut
   // body, a schema change - is no answer and must never be signed as "not valid" (audit 2026-10 r2 row 5.5).
   const validMatch = answer.match(/<(?:\w+:)?valid>(true|false)<\/(?:\w+:)?valid>/);
@@ -182,7 +182,8 @@ function parseHmrcResponse(json: string, status: number, vatNumber: string): {
   // The company HMRC named is the one asked, and HMRC names it: before, any object or array under target was signed
   // valid (enclave review 2026-10-09, E2a F-3).
   if (answeredVrn !== vatNumber) {
-    throw new Error(`HMRC answered for another VRN than ${vatNumber}`);
+    // The message names no VRN: it is logged and answered (security review E4)
+    throw new Error('HMRC answered for another VRN than the one asked');
   }
   if (textOf(name) === undefined) {
     throw new Error("HMRC's target has no name");
@@ -232,6 +233,8 @@ function passedOn(response: HttpResponse, apiEndpoint: string, method: string, u
 
 export const viesHandlerDef: HandlerDef<ViesParams> = {
   name: 'vies',
+  // Its nonce-3 answers name this provider; the schema's vector version is found when the factory starts
+  providerId: 'vies',
   schema: VIES_SCHEMA,
   manifestHash: MANIFEST_HASH,
   policies: HANDLER_MANIFEST.policies,
